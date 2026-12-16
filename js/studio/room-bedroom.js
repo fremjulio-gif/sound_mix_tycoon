@@ -2556,8 +2556,8 @@ function initBedroomScene() {
                         float halo = (pow(sunDot, 12.0) * 0.55 + pow(sunDot, 160.0) * 1.1) * (1.0 - uStorm * 0.85);
                         col += uSunColor * halo;
 
-                        // Volumetric 360° drifting clouds
-                        vec2 cloudUv = vec2(az * 2.2 + uTime * (0.01 + uStorm * 0.018), elev * 5.2);
+                        // Volumetric 360° drifting clouds (seamless spherical projection, zero azimuth seam)
+                        vec2 cloudUv = vec2(d.x, d.z) * (3.0 / (0.34 + max(0.02, elev))) + vec2(uTime * (0.012 + uStorm * 0.02), uTime * 0.004);
                         float cl = fbm(cloudUv);
                         float thresh = mix(0.46, 0.28, uStorm);
                         float cloudMask = smoothstep(thresh, 0.78, cl) * smoothstep(-0.02, 0.22, elev) * smoothstep(0.95, 0.38, elev);
@@ -2570,13 +2570,17 @@ function initBedroomScene() {
                             col += vec3(0.75, 0.86, 1.0) * uLightning * (0.32 + boltGlow * 1.15);
                         }
 
-                        // Twinkling stars across the upper dome on clear nights
+                        // Crisp circular twinkling stars across the upper dome on clear nights
                         if (uNight > 0.2 && uStorm < 0.4 && elev > 0.08) {
-                            vec2 starGrid = floor(vec2(az * 110.0, elev * 140.0));
+                            float starAz = atan(d.z, d.x) / 6.2831853 + 0.5;
+                            vec2 starUv = vec2(starAz * 320.0, elev * 210.0);
+                            vec2 starGrid = floor(starUv);
+                            vec2 starCell = fract(starUv) - 0.5;
                             float s = hash(starGrid);
-                            if (s > 0.993) {
+                            if (s > 0.991) {
                                 float tw = 0.55 + 0.45 * sin(uTime * 2.5 + s * 100.0);
-                                col += vec3(0.85, 0.92, 1.0) * tw * uNight * (1.0 - uStorm) * smoothstep(0.08, 0.35, elev);
+                                float pt = 1.0 - smoothstep(0.06, 0.28, length(starCell));
+                                col += vec3(0.85, 0.92, 1.0) * tw * pt * uNight * (1.0 - uStorm) * smoothstep(0.08, 0.35, elev);
                             }
                         }
 

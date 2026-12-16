@@ -22,6 +22,7 @@ import './daw/stats-shop.js';
 import { initEmpireOS } from './empire/label-hq.js';
 import { initShowcaseCCTV } from './empire/showcase-cctv.js';
 import { initCityBridge } from './city/city-bridge.js';
+import { initCityTeaser } from './city/city-teaser.js';
 
 function boot() {
     // 1. Visual cleanup before initialization
@@ -55,6 +56,7 @@ function boot() {
     // 6. Loader & HUD / Login / Window Manager UI
     initLoader();
     initUI();
+    initCityTeaser();
 
     // 7. Start 3D Render Loop
     animate3D();

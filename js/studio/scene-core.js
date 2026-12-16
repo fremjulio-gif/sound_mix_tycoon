@@ -137,6 +137,10 @@ function initSceneCore() {
         function handleViewportResize() {
             if (_resizeTimer) clearTimeout(_resizeTimer);
             _resizeTimer = setTimeout(() => {
+                if (window._teaserActive && typeof window._teaserResize === 'function') {
+                    window._teaserResize();
+                    return;
+                }
                 isMobile = computeIsMobileLayout();
                 window.isMobile = isMobile;
 
@@ -501,6 +505,11 @@ function initSceneCore() {
         function animate3D() {
         requestAnimationFrame(animate3D);
 
+        if (window._teaserActive && typeof window._teaserRenderFrame === 'function') {
+            window._teaserRenderFrame(renderer, scene, camera);
+            return;
+        }
+
         // SMART RENDERING : Pause 3D si une interface fullscreen (PC / Piano Roll) est active
         const loginLayer = document.getElementById('login-screen');
         const pcLayer = document.getElementById('pc-ui-layer');
@@ -516,7 +525,11 @@ function initSceneCore() {
         if (!isLoginActive && window.activeStudioLocation === 'city' && typeof window._cityTick === 'function') {
             time += 0.016;
             try { window._cityTick(time); } catch (e) {}
-            renderer.render(scene, camera);
+            if (typeof window._cityRenderFrame === 'function') {
+                window._cityRenderFrame(renderer, scene, camera);
+            } else {
+                renderer.render(scene, camera);
+            }
             return;
         }
 

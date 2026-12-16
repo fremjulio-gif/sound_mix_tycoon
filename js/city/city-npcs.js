@@ -1,15 +1,27 @@
 import { THREE } from '../core/libs.js';
-import { getCityGroundHeight, getCityLandmarks } from './city-world.js';
+import { getCityGroundHeight, getCityLandmarks, getCityWeatherState } from './city-world.js';
+import { setupMaterialForCsm } from './city-postfx.js';
 
-const PED_COUNT = 64;
-const CAR_COUNT = 22;
+const PED_COUNT = 160;
+const CAR_COUNT = 26;
+const BUS_COUNT = 6;
+const BIKE_COUNT = 12;
+const GULL_COUNT = 24;
 
 let _npcRoot = null;
 let _pedData = [];
 let _carData = [];
+let _busData = [];
+let _bikeData = [];
 let _tramUnits = [];
 let _pedMeshes = null;
 let _carMeshes = null;
+let _busMeshes = null;
+let _bikeMeshes = null;
+let _boatUnits = [];
+let _navibusUnits = [];
+let _gullMeshes = null;
+let _gullData = [];
 
 let _vipGroup = null;
 let _vipEntities = [];
@@ -21,45 +33,76 @@ const _legDummy = new THREE.Object3D();
 
 function makeDefaultPedestrianHubs() {
     return [
-        [-20.3, -516.9], // Tour Bretagne esplanade
-        [-501.2, 756.4], // Stereolux / Nefs
-        [356.2, -224.2], // Bouffay
-        [-196.7, 581.6], // Quartier Creation
-        [680.8, 97.8],   // Olivettes
-        [-617.2, 256.4], // Quai de la Fosse
-        [455.0, -385.0], // Chateau esplanade
-        [-145.0, -210.0] // Place Royale
+        [-20.3, -516.9],  // Tour Bretagne esplanade
+        [-501.2, 756.4],  // Stereolux / Nefs
+        [356.2, -224.2],  // Bouffay
+        [-196.7, 581.6],  // Quartier Creation
+        [680.8, 97.8],    // Olivettes
+        [-520.0, 276.0],  // Quai de la Fosse
+        [455.0, -385.0],  // Chateau esplanade
+        [-55.0, -195.0],  // Place Royale
+        [-355.0, -90.0],  // Place Graslin
+        [-155.0, -125.0], // Passage Pommeraye
+        [95.0, -450.0],   // Cours des 50-Otages
+        [520.0, -595.0],  // Cathedrale Place St-Pierre
+        [210.0, 15.0],    // Ile Feydeau
+        [1140.0, -695.0]  // Jardin des Plantes
     ];
 }
 
 function buildPedestrians(root) {
     const jacketPalette = [
-        '#1f2937', '#e5e7eb', '#1e3a8a', '#7f1d1d',
-        '#365314', '#b45309', '#312e81', '#0f766e', '#52525b'
+        '#1e293b', '#cfc6b8', '#1e3a5f', '#6e242a',
+        '#435036', '#9e6b3b', '#3b3f4a', '#2c4c4b', '#52525b', '#7c4728'
     ].map(h => new THREE.Color(h));
 
     const skinPalette = [
         '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#60391f', '#ffdbac'
     ].map(h => new THREE.Color(h));
 
-    const torsoGeo = new THREE.BoxGeometry(0.42, 0.62, 0.24);
-    const headGeo = new THREE.SphereGeometry(0.16, 8, 8);
-    const legGeoL = new THREE.BoxGeometry(0.15, 0.68, 0.16);
-    legGeoL.translate(0, -0.34, 0);
-    const legGeoR = new THREE.BoxGeometry(0.15, 0.68, 0.16);
-    legGeoR.translate(0, -0.34, 0);
+    const hairPalette = [
+        '#1f1712', '#3f2c1e', '#6e4e2d', '#b08949', '#6b7280', '#9a3412'
+    ].map(h => new THREE.Color(h));
+
+    const torsoGeo = new THREE.BoxGeometry(0.36, 0.56, 0.20);
+    const headGeo = new THREE.SphereGeometry(0.135, 8, 8);
+    const hairGeo = new THREE.SphereGeometry(0.145, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    const legGeoL = new THREE.BoxGeometry(0.11, 0.70, 0.12);
+    legGeoL.translate(0, -0.35, 0);
+    const legGeoR = new THREE.BoxGeometry(0.11, 0.70, 0.12);
+    legGeoR.translate(0, -0.35, 0);
+    const armGeo = new THREE.BoxGeometry(0.095, 0.52, 0.095);
+    armGeo.translate(0, -0.24, 0);
 
     const torsoMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78 });
     const headMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85 });
     const pantsMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.85 });
+    [torsoMat, headMat, hairMat, pantsMat].forEach(m => setupMaterialForCsm(m));
+
+    const shadowGeo = new THREE.CircleGeometry(0.36, 10);
+    shadowGeo.rotateX(-Math.PI * 0.5);
+    const shadowMat = new THREE.MeshBasicMaterial({
+        color: '#0b0f17',
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false
+    });
+    const shadowInst = new THREE.InstancedMesh(shadowGeo, shadowMat, PED_COUNT);
+    shadowInst.frustumCulled = false;
 
     const torsoInst = new THREE.InstancedMesh(torsoGeo, torsoMat, PED_COUNT);
     const headInst = new THREE.InstancedMesh(headGeo, headMat, PED_COUNT);
+    const hairInst = new THREE.InstancedMesh(hairGeo, hairMat, PED_COUNT);
     const legLInst = new THREE.InstancedMesh(legGeoL, pantsMat, PED_COUNT);
     const legRInst = new THREE.InstancedMesh(legGeoR, pantsMat, PED_COUNT);
+    const armLInst = new THREE.InstancedMesh(armGeo, torsoMat, PED_COUNT);
+    const armRInst = new THREE.InstancedMesh(armGeo, torsoMat, PED_COUNT);
 
-    [torsoInst, headInst, legLInst, legRInst].forEach(inst => {
+    [torsoInst, headInst, hairInst, legLInst, legRInst, armLInst, armRInst].forEach(inst => {
         inst.frustumCulled = false;
+        inst.castShadow = true;
+        inst.receiveShadow = true;
     });
 
     const hubs = makeDefaultPedestrianHubs();
@@ -68,7 +111,7 @@ function buildPedestrians(root) {
 
     for (let i = 0; i < PED_COUNT; i++) {
         const [hx, hz] = hubs[i % hubs.length];
-        const r = 10 + (i % 4) * 5;
+        const r = 8 + (i % 5) * 4.8;
         const pts = [
             [hx - r, hz - r],
             [hx + r, hz - r],
@@ -87,31 +130,43 @@ function buildPedestrians(root) {
             segIdx,
             tSeg,
             dir: (i % 2 === 0) ? 1 : -1,
-            speed: 1.35 + (i % 5) * 0.2,
+            speed: 1.25 + (i % 5) * 0.18,
             phase: i * 0.85,
             x: px,
             z: pz,
             yaw: Math.atan2(b[0] - a[0], b[1] - a[1])
         });
 
-        torsoInst.setColorAt(i, jacketPalette[i % jacketPalette.length]);
+        const coatCol = jacketPalette[i % jacketPalette.length];
+        torsoInst.setColorAt(i, coatCol);
+        armLInst.setColorAt(i, coatCol);
+        armRInst.setColorAt(i, coatCol);
         headInst.setColorAt(i, skinPalette[i % skinPalette.length]);
+        hairInst.setColorAt(i, hairPalette[i % hairPalette.length]);
         const gy = getCityGroundHeight(px, pz);
         initMat.makeTranslation(px, gy + 1.0, pz);
         torsoInst.setMatrixAt(i, initMat);
         headInst.setMatrixAt(i, initMat);
+        hairInst.setMatrixAt(i, initMat);
         legLInst.setMatrixAt(i, initMat);
         legRInst.setMatrixAt(i, initMat);
+        armLInst.setMatrixAt(i, initMat);
+        armRInst.setMatrixAt(i, initMat);
+        initMat.makeTranslation(px, gy + 0.03, pz);
+        shadowInst.setMatrixAt(i, initMat);
     }
 
     if (torsoInst.instanceColor) torsoInst.instanceColor.needsUpdate = true;
+    if (armLInst.instanceColor) armLInst.instanceColor.needsUpdate = true;
+    if (armRInst.instanceColor) armRInst.instanceColor.needsUpdate = true;
     if (headInst.instanceColor) headInst.instanceColor.needsUpdate = true;
-    [torsoInst, headInst, legLInst, legRInst].forEach(inst => {
+    if (hairInst.instanceColor) hairInst.instanceColor.needsUpdate = true;
+    [shadowInst, torsoInst, headInst, hairInst, legLInst, legRInst, armLInst, armRInst].forEach(inst => {
         inst.instanceMatrix.needsUpdate = true;
         root.add(inst);
     });
 
-    _pedMeshes = { torsoInst, headInst, legLInst, legRInst };
+    _pedMeshes = { shadowInst, torsoInst, headInst, hairInst, legLInst, legRInst, armLInst, armRInst };
 }
 
 function polylineLength(pts) {
@@ -155,6 +210,7 @@ function buildTraffic(root) {
     const chassisMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.25, metalness: 0.65 });
     const cabinMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.12, metalness: 0.82 });
     const tireMat = new THREE.MeshStandardMaterial({ color: '#090b10', roughness: 0.88 });
+    [chassisMat, cabinMat, tireMat].forEach(m => setupMaterialForCsm(m));
     const headMat = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
     const tailMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
 
@@ -166,6 +222,8 @@ function buildTraffic(root) {
 
     [chassisInst, cabinInst, axleInst, headInst, tailInst].forEach(inst => {
         inst.frustumCulled = false;
+        inst.castShadow = inst === chassisInst || inst === cabinInst;
+        inst.receiveShadow = true;
     });
 
     const defaultPath = [[-50, -516], [-10, -516], [-10, -470]];
@@ -203,6 +261,100 @@ function buildTraffic(root) {
     });
 
     _carMeshes = { chassisInst, cabinInst, axleInst, headInst, tailInst };
+
+    // Naolib Chronobus City Buses (emerald + white Nantes transit livery)
+    const busBodyMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.28, metalness: 0.3 });
+    const busGreenMat = new THREE.MeshStandardMaterial({ color: '#059669', roughness: 0.35, metalness: 0.25 });
+    [busBodyMat, busGreenMat].forEach(m => setupMaterialForCsm(m));
+    const busBodyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(2.45, 2.55, 11.2), busBodyMat, BUS_COUNT);
+    const busStripInst = new THREE.InstancedMesh(new THREE.BoxGeometry(2.50, 0.65, 11.25), busGreenMat, BUS_COUNT);
+    const busGlassInst = new THREE.InstancedMesh(new THREE.BoxGeometry(2.48, 0.95, 9.8), cabinMat, BUS_COUNT);
+    [busBodyInst, busStripInst, busGlassInst].forEach(inst => {
+        inst.frustumCulled = false; inst.castShadow = true; inst.receiveShadow = true; root.add(inst);
+    });
+    _busData = [];
+    for (let i = 0; i < BUS_COUNT; i++) {
+        _busData.push({ pts: defaultPath, len: 50, dist: i * 8, dir: i % 2 ? -1 : 1, speed: 8.5, x: 0, z: 0, yaw: 0 });
+    }
+    _busMeshes = { busBodyInst, busStripInst, busGlassInst };
+
+    // Urban Cyclists cruising Nantes boulevards & quays
+    const bikeFrameMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.4, metalness: 0.4 });
+    const riderMat = new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.72 });
+    [bikeFrameMat, riderMat].forEach(m => setupMaterialForCsm(m));
+    const bikeFrameInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.62, 1.45), bikeFrameMat, BIKE_COUNT);
+    const bikeRiderInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.38, 0.92, 0.28), riderMat, BIKE_COUNT);
+    [bikeFrameInst, bikeRiderInst].forEach(inst => {
+        inst.frustumCulled = false; inst.castShadow = true; inst.receiveShadow = true; root.add(inst);
+    });
+    _bikeData = [];
+    for (let i = 0; i < BIKE_COUNT; i++) {
+        _bikeData.push({ pts: defaultPath, len: 50, dist: i * 6, dir: i % 2 ? 1 : -1, speed: 5.4 + (i % 3) * 0.8, x: 0, z: 0, yaw: 0 });
+    }
+    _bikeMeshes = { bikeFrameInst, bikeRiderInst };
+}
+
+function buildLoireRiverLife(root) {
+    const hullMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.65, metalness: 0.35 });
+    const cabinWhite = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.45 });
+    const navGreen = new THREE.MeshStandardMaterial({ color: '#10b981', roughness: 0.38, metalness: 0.25 });
+    const gullMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.6 });
+    [hullMat, cabinWhite, navGreen, gullMat].forEach(m => setupMaterialForCsm(m));
+
+    // Moored Barges & Peniches in verified Loire channel coordinates (waterMask=1)
+    _boatUnits = [];
+    const mooredCoords = [
+        [-520, 360, 0.22], [-455, 345, 0.18], [-380, 342, 0.08],
+        [-275, 368, -0.15], [-150, 405, -0.18], [-50, 420, -0.14], [-430, 495, 0.12]
+    ];
+    mooredCoords.forEach(([bx, bz, yaw], i) => {
+        const bg = new THREE.Group();
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.3, 14.5), hullMat); hull.position.y = 0.5;
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.4, 7.2), cabinWhite); deck.position.set(0, 1.5, -1.8);
+        bg.add(hull, deck);
+        bg.position.set(bx, 0.05, bz);
+        bg.rotation.y = yaw;
+        bg.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        root.add(bg);
+        _boatUnits.push({ grp: bg, phase: i * 1.1 });
+    });
+
+    // 2 Navibus Shuttle Ferries traversing the Loire
+    _navibusUnits = [];
+    const ferryRoutes = [
+        { a: [-600, 430], b: [-490, 335], speed: 5.2 },
+        { a: [-260, 415], b: [-60, 410], speed: 4.8 }
+    ];
+    ferryRoutes.forEach((r, idx) => {
+        const fg = new THREE.Group();
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.4, 15.0), hullMat); hull.position.y = 0.55;
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.0, 10.5), cabinWhite); cabin.position.y = 2.1;
+        const band = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.45, 10.6), navGreen); band.position.y = 1.45;
+        fg.add(hull, cabin, band);
+        fg.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        root.add(fg);
+        _navibusUnits.push({ grp: fg, a: r.a, b: r.b, speed: r.speed, t: idx * 0.5, dir: 1 });
+    });
+
+    // 24 Animated Seagulls (mouettes) soaring above the Loire & Erdre
+    const wingGeo = new THREE.BoxGeometry(0.45, 0.03, 0.14);
+    wingGeo.translate(0.22, 0, 0);
+    const wingLInst = new THREE.InstancedMesh(wingGeo, gullMat, GULL_COUNT);
+    const wingRInst = new THREE.InstancedMesh(wingGeo, gullMat, GULL_COUNT);
+    [wingLInst, wingRInst].forEach(inst => { inst.frustumCulled = false; root.add(inst); });
+    _gullData = [];
+    for (let i = 0; i < GULL_COUNT; i++) {
+        _gullData.push({
+            cx: -420 + (i % 6) * 145,
+            cz: 360 + Math.floor(i / 6) * 45,
+            rad: 26 + (i % 4) * 12,
+            alt: 15 + (i % 5) * 3.5,
+            ang: i * 0.9,
+            speed: 0.35 + (i % 3) * 0.09,
+            phase: i * 1.4
+        });
+    }
+    _gullMeshes = { wingLInst, wingRInst };
 }
 
 function createTramHeadsignTexture(code, accentHex) {
@@ -219,9 +371,9 @@ function createTramHeadsignTexture(code, accentHex) {
     ctx.textBaseline = 'middle';
     ctx.fillText(code || 'T1', 25, 25);
     ctx.fillStyle = '#fef08a';
-    ctx.font = 'bold 14px ui-monospace, Menlo, monospace';
+    ctx.font = 'bold 11px ui-monospace, Menlo, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('NANTES', 54, 25);
+    ctx.fillText('T-LINE 44', 52, 25);
     const tex = new THREE.CanvasTexture(c);
     if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
@@ -268,6 +420,7 @@ function buildTanTramways(root, tramLinesOrRoutes, tramStops = []) {
         metalness: 0.82
     });
     const cabGlassMat = new THREE.MeshStandardMaterial({ color: '#090f1a', roughness: 0.08, metalness: 0.9 });
+    [whiteBodyMat, skirtMat, roofMat, greenStripeMat, bellowsMat, pantoMat, cabGlassMat].forEach(m => setupMaterialForCsm(m));
 
     const makeCarModule = (isCab, cabSign, lineAccentMat, headSignMat, lightMat) => {
         const g = new THREE.Group();
@@ -345,7 +498,16 @@ function buildTanTramways(root, tramLinesOrRoutes, tramStops = []) {
             const bellowsB = new THREE.Mesh(new THREE.BoxGeometry(2.14, 2.55, 1.15), bellowsMat);
 
             const parts = [carFront, bellowsA, carMid, bellowsB, carRear];
-            parts.forEach(p => root.add(p));
+            parts.forEach(p => {
+                p.traverse(o => {
+                    if (o.isMesh && o.material && !o.material.transparent) {
+                        o.castShadow = true;
+                        o.receiveShadow = true;
+                        setupMaterialForCsm(o.material);
+                    }
+                });
+                root.add(p);
+            });
 
             const startFrac = (rIdx * 0.23 + dIdx * 0.48) % 0.86 + 0.07;
             _tramUnits.push({
@@ -356,7 +518,8 @@ function buildTanTramways(root, tramLinesOrRoutes, tramStops = []) {
                 dir,
                 speed: 11.2,
                 stopTimer: 0,
-                lastStopIdx: -1,
+                stopCooldown: 3.0,
+                lastStopDist: -999,
                 stops: stopsClean,
                 carFront,
                 carMid,
@@ -369,6 +532,14 @@ function buildTanTramways(root, tramLinesOrRoutes, tramStops = []) {
             });
         });
     });
+    window._debugTrams = () => _tramUnits.map(t => ({
+        dist: +t.dist.toFixed(1),
+        dir: t.dir,
+        stopTimer: +t.stopTimer.toFixed(2),
+        stopCooldown: +t.stopCooldown.toFixed(2),
+        x: +t.carMid.position.x.toFixed(1),
+        z: +t.carMid.position.z.toFixed(1)
+    }));
 }
 
 function createNameplateSprite(name, badge, accentHex) {
@@ -417,52 +588,52 @@ export function syncCityVipNpcs() {
         {
             id: 'vip_zandame',
             name: 'Zandame',
-            role: '🎤 RAPPEUR · STEREOLUX',
+            role: '🎤 RAPPEUR · STÉRÉONOX',
             kind: 'rapper',
             x: -494.5, z: 753.0, yaw: -Math.PI * 0.75,
             style: 2, tier: 4, variant: 0,
             accentHex: '#a855f7',
-            quote: "Zandame : « Ton 808 résonne sur toute l'Île de Nantes ! Passe au Showcase à Stereolux. »"
+            quote: "Zandame : « Ton 808 résonne sur toute l'Île du Son ! Passe au Showcase à Stéréonox. »"
         },
         {
             id: 'vip_joule',
             name: 'Joule',
-            role: '💿 PLATINE · BOUNCE NANTES',
+            role: '💿 PLATINE · BOUNCE CITY',
             kind: 'rapper',
             x: -507.5, z: 752.5, yaw: Math.PI * 0.65,
             style: 3, tier: 4, variant: 0,
             accentHex: '#fbbf24',
-            quote: "Joule : « Y'a du monde sur le parvis des Nefs ce soir, balance un banger ! »"
+            quote: "Joule : « Y'a du monde sur le parvis des Grandes Nefs ce soir, balance un banger ! »"
         },
         {
             id: 'vip_disiznot',
             name: 'Disiznot',
-            role: '📀 DIGGER · BOUFFAY',
+            role: '📀 DIGGER · BUFFAY',
             kind: 'rapper',
             x: 350.5, z: -220.5, yaw: Math.PI * 0.4,
             style: 0, tier: 3, variant: 0,
             accentHex: '#10b981',
-            quote: "Disiznot : « Je viens de chiner des vinyles rares rue du Bouffay, viens écouter ça. »"
+            quote: "Disiznot : « Je viens de chiner des vinyles rares rue du Buffay, viens écouter ça. »"
         },
         {
             id: 'vip_rosmii',
             name: 'Rosmii',
-            role: '🎹 BEATMAKER · CRÉATION',
+            role: '🎹 BEATMAKER · QUARTIER PROD',
             kind: 'rapper',
             x: -190.5, z: 577.5, yaw: Math.PI * 0.85,
             style: 1, tier: 2, variant: 0,
             accentHex: '#38bdf8',
-            quote: "Rosmii : « Le Quartier de la Création bouge bien ce soir, Studio+ a du matos neuf ! »"
+            quote: "Rosmii : « Le Quartier Prod bouge bien ce soir, Studio+ a du matos neuf ! »"
         },
         {
             id: 'vip_rival_scout',
             name: rivalName,
-            role: '⚔️ CREW RIVAL · QUAI DE LA FOSSE',
+            role: '⚔️ CREW RIVAL · QUAI DE LA BASSE',
             kind: 'rival',
             x: -611.0, z: 252.0, yaw: Math.PI * 0.25,
             style: 2, tier: 3, variant: 1,
             accentHex: '#fb7185',
-            quote: `${rivalName} : « On tient le Quai de la Fosse et les panneaux du Pont Anne-de-Bretagne — viens battle ! »`
+            quote: `${rivalName} : « On tient le Quai de la Basse et les panneaux du Pont d'Armor — viens battle ! »`
         }
     ];
 
@@ -480,7 +651,7 @@ export function syncCityVipNpcs() {
             roster.push({
                 id: `signed_${meta.id}`,
                 name: meta.name,
-                role: '✍️ ARTISTE · TOUR BRETAGNE',
+                role: '✍️ ARTISTE · TOUR 44',
                 kind: 'artist',
                 x: pos.x, z: pos.z, yaw: pos.yaw,
                 style: meta.avatarStyle ?? (idx % 4), tier: 4, variant: idx % 2,
@@ -492,12 +663,12 @@ export function syncCityVipNpcs() {
         roster.push({
             id: 'street_fto',
             name: 'Fto',
-            role: '🎧 CONNEXION · OLIVETTES',
+            role: "🎧 CONNEXION · OLIV'BEATS",
             kind: 'contact',
             x: 675.0, z: 95.0, yaw: Math.PI * 0.25,
             style: 1, tier: 1, variant: 0,
             accentHex: '#f59e0b',
-            quote: "Fto : « Tout le quartier des Olivettes guette ta prochaine prod ! »"
+            quote: "Fto : « Tout le quartier des Oliv'Beats guette ta prochaine prod ! »"
         });
     }
 
@@ -582,7 +753,7 @@ function drawBillboardPoster(bb) {
         ctx.fillStyle = '#fbbf24';
         ctx.font = 'bold 24px ui-monospace, Menlo, monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(variant === 0 ? 'CAMPAGNE NANTES · LABEL HQ' : 'TOUR BRETAGNE · STUDIO PRO', W / 2, 74);
+        ctx.fillText(variant === 0 ? 'CAMPAGNE BOUNCE CITY · LABEL HQ' : 'TOUR 44 · STUDIO PRO', W / 2, 74);
 
         ctx.fillStyle = '#ffffff';
         ctx.font = '900 58px Outfit, sans-serif';
@@ -591,7 +762,7 @@ function drawBillboardPoster(bb) {
         ctx.fillStyle = '#cbd5e1';
         ctx.font = 'bold 26px ui-monospace, Menlo, monospace';
         ctx.fillText(
-            signedCount > 0 ? `${signedCount} ARTISTE(S) SIGNÉ(S) · NANTES` : 'NOUVEAU LABEL NANTAIS EN MONTÉE',
+            signedCount > 0 ? `${signedCount} ARTISTE(S) SIGNÉ(S) · BOUNCE CITY` : 'NOUVEAU LABEL 44 EN MONTÉE',
             W / 2, 260
         );
     } else if (kind === 'discs') {
@@ -652,7 +823,7 @@ function drawBillboardPoster(bb) {
         ctx.textAlign = 'center';
         ctx.fillStyle = '#fb7185';
         ctx.font = 'bold 22px ui-monospace, Menlo, monospace';
-        ctx.fillText('GUERRE D’IMAGE // LOIRE', W / 2, 72);
+        ctx.fillText('GUERRE D’IMAGE // LOYRE', W / 2, 72);
 
         ctx.fillStyle = '#ffffff';
         ctx.font = '900 48px Outfit, sans-serif';
@@ -662,11 +833,11 @@ function drawBillboardPoster(bb) {
         ctx.font = 'bold 24px ui-monospace, Menlo, monospace';
         const msg = wonClash > 0
             ? `"${rivalName} EN PANIQUE FACE À ${labelName} ?"`
-            : `"${rivalName} TIENT NANTES — ${labelName} QUI ?"`;
+            : `"${rivalName} TIENT BOUNCE CITY — ${labelName} QUI ?"`;
         ctx.fillText(msg.slice(0, 44), W / 2, 232);
         ctx.fillStyle = '#94a3b8';
         ctx.font = 'bold 20px ui-monospace, Menlo, monospace';
-        ctx.fillText('CLASH QUAI DE LA FOSSE', W / 2, 282);
+        ctx.fillText('CLASH QUAI DE LA BASSE', W / 2, 282);
     } else {
         ctx.fillStyle = '#090f1d';
         ctx.fillRect(0, 0, W, H);
@@ -676,10 +847,10 @@ function drawBillboardPoster(bb) {
         ctx.textAlign = 'center';
         ctx.fillStyle = variant === 0 ? '#38bdf8' : '#c084fc';
         ctx.font = 'bold 24px ui-monospace, Menlo, monospace';
-        ctx.fillText(variant === 0 ? 'ALGO-STREAM 360 · SATIRE' : 'ÎLE DE NANTES · CE SOIR', W / 2, 78);
+        ctx.fillText(variant === 0 ? 'ALGO-STREAM 360 · SATIRE' : "L'ÎLE DU SON · CE SOIR", W / 2, 78);
         ctx.fillStyle = '#ffffff';
         ctx.font = '900 40px Outfit, sans-serif';
-        ctx.fillText(variant === 0 ? '0.0003€ PAR STREAM' : 'STEREOLUX SHOWCASE', W / 2, 165);
+        ctx.fillText(variant === 0 ? '0.0003€ PAR STREAM' : 'STÉRÉONOX SHOWCASE', W / 2, 165);
         ctx.fillStyle = '#cbd5e1';
         ctx.font = 'bold 24px ui-monospace, Menlo, monospace';
         ctx.fillText(variant === 0 ? 'MERCI LES BEATMAKERS ♥' : 'BOUNCE LIVE · ENTRÉE OUVERTE', W / 2, 245);
@@ -694,17 +865,18 @@ function buildStreetBillboards(root) {
     _billboardGroup.name = 'NantesStreetBillboards';
 
     const specs = [
-        { kind: 'label', variant: 0, x: -32.0, z: -502.0, rotY: 0 },
-        { kind: 'discs', variant: 0, x: -16.0, z: -498.0, rotY: -0.35 },
-        { kind: 'label', variant: 1, x: 342.0, z: -215.0, rotY: -0.4 },
-        { kind: 'discs', variant: 1, x: -182.0, z: 572.0, rotY: 0.25 },
-        { kind: 'rival', variant: 0, x: -608.0, z: 245.0, rotY: 0.35 },
-        { kind: 'rival', variant: 1, x: -514.0, z: 742.0, rotY: 0.5 },
-        { kind: 'satire', variant: 0, x: 668.0, z: 92.0, rotY: -0.3 },
-        { kind: 'satire', variant: 1, x: -484.0, z: 750.0, rotY: -0.45 }
+        { kind: 'label', variant: 0, x: -32.0, z: -502.0, rotY: 0, mupi: true },
+        { kind: 'discs', variant: 0, x: -16.0, z: -498.0, rotY: -0.35, mupi: true },
+        { kind: 'label', variant: 1, x: 342.0, z: -215.0, rotY: -0.4, mupi: true },
+        { kind: 'discs', variant: 1, x: -182.0, z: 572.0, rotY: 0.25, mupi: false },
+        { kind: 'rival', variant: 0, x: -608.0, z: 245.0, rotY: 0.35, mupi: false },
+        { kind: 'rival', variant: 1, x: -514.0, z: 742.0, rotY: 0.5, mupi: false },
+        { kind: 'satire', variant: 0, x: 668.0, z: 92.0, rotY: -0.3, mupi: true },
+        { kind: 'satire', variant: 1, x: -484.0, z: 750.0, rotY: -0.45, mupi: false }
     ];
 
     const steelMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.8, roughness: 0.32 });
+    setupMaterialForCsm(steelMat);
     const lampMat = new THREE.MeshBasicMaterial({ color: '#fef3c7' });
 
     specs.forEach(s => {
@@ -713,33 +885,51 @@ function buildStreetBillboards(root) {
         grp.position.set(s.x, yGround, s.z);
         grp.rotation.y = s.rotY;
 
-        const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.30, 3.6, 8), steelMat);
-        pylon.position.set(0, 1.8, -0.2);
-
-        const frame = new THREE.Mesh(new THREE.BoxGeometry(8.7, 5.9, 0.32), steelMat);
-        frame.position.set(0, 5.9, -0.05);
-
         const canvas = document.createElement('canvas');
         canvas.width = 640;
         canvas.height = 336;
         const tex = new THREE.CanvasTexture(canvas);
         if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+        const posterMat = new THREE.MeshBasicMaterial({ map: tex });
 
-        const screen = new THREE.Mesh(
-            new THREE.PlaneGeometry(8.3, 5.5),
-            new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })
-        );
-        screen.position.set(0, 5.9, 0.14);
+        if (s.mupi) {
+            // Sleek Nantes human-scale MUPI urban display totem (never blocks historic facades!)
+            const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, 0.75, 10), steelMat);
+            foot.position.set(0, 0.38, 0);
+            const caseBox = new THREE.Mesh(new THREE.BoxGeometry(1.75, 2.25, 0.22), steelMat);
+            caseBox.position.set(0, 1.88, 0);
+            const screenFront = new THREE.Mesh(new THREE.PlaneGeometry(1.56, 1.98), posterMat);
+            screenFront.position.set(0, 1.88, 0.12);
+            const screenBack = new THREE.Mesh(new THREE.PlaneGeometry(1.56, 1.98), posterMat);
+            screenBack.rotation.y = Math.PI;
+            screenBack.position.set(0, 1.88, -0.12);
+            foot.castShadow = true; caseBox.castShadow = true;
+            grp.add(foot, caseBox, screenFront, screenBack);
+        } else {
+            const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.30, 3.6, 8), steelMat);
+            pylon.position.set(0, 1.8, -0.2);
 
-        [-2.2, 2.2].forEach(fx => {
-            const arm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 1.1), steelMat);
-            arm.position.set(fx, 8.9, 0.45);
-            const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.16, 0.32), lampMat);
-            bulb.position.set(fx, 8.82, 0.95);
-            grp.add(arm, bulb);
-        });
+            const frame = new THREE.Mesh(new THREE.BoxGeometry(8.7, 5.9, 0.32), steelMat);
+            frame.position.set(0, 5.9, -0.05);
 
-        grp.add(pylon, frame, screen);
+            const screenFront = new THREE.Mesh(new THREE.PlaneGeometry(8.3, 5.5), posterMat);
+            screenFront.position.set(0, 5.9, 0.13);
+            const screenBack = new THREE.Mesh(new THREE.PlaneGeometry(8.3, 5.5), posterMat);
+            screenBack.rotation.y = Math.PI;
+            screenBack.position.set(0, 5.9, -0.22);
+
+            [-2.2, 2.2].forEach(fx => {
+                const arm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 1.4), steelMat);
+                arm.position.set(fx, 8.9, 0.0);
+                const bulbF = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.16, 0.32), lampMat);
+                bulbF.position.set(fx, 8.82, 0.72);
+                const bulbB = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.16, 0.32), lampMat);
+                bulbB.position.set(fx, 8.82, -0.72);
+                grp.add(arm, bulbF, bulbB);
+            });
+
+            grp.add(pylon, frame, screenFront, screenBack);
+        }
         _billboardGroup.add(grp);
 
         const bb = { ...s, group: grp, canvas, tex };
@@ -753,8 +943,8 @@ function buildStreetBillboards(root) {
 export function onNantesManifestApplied(manifest) {
     if (!_npcRoot || !manifest) return;
 
-    // Bind real IGN main roads to traffic vehicles
-    if (Array.isArray(manifest.roadLanes) && manifest.roadLanes.length > 0 && _carData.length > 0) {
+    // Bind real IGN main roads to traffic vehicles, Chronobus buses & urban cyclists
+    if (Array.isArray(manifest.roadLanes) && manifest.roadLanes.length > 0) {
         const lanes = manifest.roadLanes.filter(l => Array.isArray(l) && l.length >= 2);
         if (lanes.length > 0) {
             _carData.forEach((c, i) => {
@@ -762,6 +952,18 @@ export function onNantesManifestApplied(manifest) {
                 c.pts = line;
                 c.len = Math.max(10, polylineLength(line));
                 c.dist = ((i * 29) % c.len);
+            });
+            _busData.forEach((b, i) => {
+                const line = lanes[(i * 3) % lanes.length];
+                b.pts = line;
+                b.len = Math.max(10, polylineLength(line));
+                b.dist = ((i * 45) % b.len);
+            });
+            _bikeData.forEach((bk, i) => {
+                const line = lanes[(i * 2 + 1) % lanes.length];
+                bk.pts = line;
+                bk.len = Math.max(10, polylineLength(line));
+                bk.dist = ((i * 37) % bk.len);
             });
         }
     }
@@ -797,6 +999,7 @@ export function initCityNpcs(cityRoot) {
 
     buildPedestrians(_npcRoot);
     buildTraffic(_npcRoot);
+    buildLoireRiverLife(_npcRoot);
     buildStreetBillboards(_npcRoot);
 
     _vipGroup = new THREE.Group();
@@ -813,11 +1016,28 @@ export function tickCityNpcs(tSec, playerPose) {
     const px = playerPose ? playerPose.x : 9999;
     const pz = playerPose ? playerPose.z : 9999;
 
-    // 1. Update Instanced Pedestrians
+    // 1. Update Instanced Pedestrians (refined proportions + hair + swinging arms + day/night density)
     if (_pedMeshes && _pedData.length > 0) {
-        const { torsoInst, headInst, legLInst, legRInst } = _pedMeshes;
+        const { shadowInst, torsoInst, headInst, hairInst, legLInst, legRInst, armLInst, armRInst } = _pedMeshes;
+        const wNow = getCityWeatherState();
+        const isLateNight = (wNow.hour >= 23 || wNow.hour < 6);
+        const activePedLimit = isLateNight ? Math.floor(_pedData.length * 0.42) : _pedData.length;
         for (let i = 0; i < _pedData.length; i++) {
             const p = _pedData[i];
+            if (i >= activePedLimit) {
+                _dummy.position.set(0, -500, 0);
+                _dummy.scale.set(0.01, 0.01, 0.01);
+                _dummy.updateMatrix();
+                shadowInst.setMatrixAt(i, _dummy.matrix);
+                torsoInst.setMatrixAt(i, _dummy.matrix);
+                headInst.setMatrixAt(i, _dummy.matrix);
+                hairInst.setMatrixAt(i, _dummy.matrix);
+                legLInst.setMatrixAt(i, _dummy.matrix);
+                legRInst.setMatrixAt(i, _dummy.matrix);
+                armLInst.setMatrixAt(i, _dummy.matrix);
+                armRInst.setMatrixAt(i, _dummy.matrix);
+                continue;
+            }
             const distPlayer = Math.hypot(p.x - px, p.z - pz);
             const paused = distPlayer < 2.6;
 
@@ -847,41 +1067,67 @@ export function tickCityNpcs(tSec, playerPose) {
             _dummy.rotation.set(0, p.yaw, 0);
             _dummy.scale.set(1, 1, 1);
 
-            _dummy.position.set(p.x, gY + 1.0 + bob, p.z);
+            _dummy.position.set(p.x, gY + 0.03, p.z);
+            _dummy.updateMatrix();
+            shadowInst.setMatrixAt(i, _dummy.matrix);
+
+            _dummy.position.set(p.x, gY + 0.98 + bob, p.z);
             _dummy.updateMatrix();
             torsoInst.setMatrixAt(i, _dummy.matrix);
 
-            _dummy.position.set(p.x, gY + 1.50 + bob, p.z);
+            _dummy.position.set(p.x, gY + 1.44 + bob, p.z);
             _dummy.updateMatrix();
             headInst.setMatrixAt(i, _dummy.matrix);
 
-            const hipOffsetX = Math.cos(p.yaw) * 0.11;
-            const hipOffsetZ = -Math.sin(p.yaw) * 0.11;
+            _dummy.position.set(p.x, gY + 1.46 + bob, p.z);
+            _dummy.updateMatrix();
+            hairInst.setMatrixAt(i, _dummy.matrix);
+
+            const hipOffsetX = Math.cos(p.yaw) * 0.10;
+            const hipOffsetZ = -Math.sin(p.yaw) * 0.10;
+            const shOffsetX = Math.cos(p.yaw) * 0.24;
+            const shOffsetZ = -Math.sin(p.yaw) * 0.24;
 
             _legDummy.rotation.order = 'YXZ';
             _legDummy.rotation.set(swing, p.yaw, 0);
-            _legDummy.position.set(p.x - hipOffsetX, gY + 0.68 + bob, p.z - hipOffsetZ);
+            _legDummy.position.set(p.x - hipOffsetX, gY + 0.70 + bob, p.z - hipOffsetZ);
             _legDummy.updateMatrix();
             legLInst.setMatrixAt(i, _legDummy.matrix);
 
             _legDummy.rotation.set(-swing, p.yaw, 0);
-            _legDummy.position.set(p.x + hipOffsetX, gY + 0.68 + bob, p.z + hipOffsetZ);
+            _legDummy.position.set(p.x + hipOffsetX, gY + 0.70 + bob, p.z + hipOffsetZ);
             _legDummy.updateMatrix();
             legRInst.setMatrixAt(i, _legDummy.matrix);
+
+            _legDummy.rotation.set(-swing * 0.85, p.yaw, 0);
+            _legDummy.position.set(p.x - shOffsetX, gY + 1.21 + bob, p.z - shOffsetZ);
+            _legDummy.updateMatrix();
+            armLInst.setMatrixAt(i, _legDummy.matrix);
+
+            _legDummy.rotation.set(swing * 0.85, p.yaw, 0);
+            _legDummy.position.set(p.x + shOffsetX, gY + 1.21 + bob, p.z + shOffsetZ);
+            _legDummy.updateMatrix();
+            armRInst.setMatrixAt(i, _legDummy.matrix);
         }
+        shadowInst.instanceMatrix.needsUpdate = true;
         torsoInst.instanceMatrix.needsUpdate = true;
         headInst.instanceMatrix.needsUpdate = true;
+        hairInst.instanceMatrix.needsUpdate = true;
         legLInst.instanceMatrix.needsUpdate = true;
         legRInst.instanceMatrix.needsUpdate = true;
+        armLInst.instanceMatrix.needsUpdate = true;
+        armRInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 2. Update Instanced Light Traffic on IGN Roads
+    // 2. Update Instanced Light Traffic on IGN Roads (with simulated traffic-light pauses)
+    const redPhase = Math.floor(tSec / 12) % 2 === 1;
     if (_carMeshes && _carData.length > 0) {
         const { chassisInst, cabinInst, axleInst, headInst, tailInst } = _carMeshes;
         for (let i = 0; i < _carData.length; i++) {
             const c = _carData[i];
             const distP = Math.hypot(px - c.x, pz - c.z);
-            const targetSpd = distP < 7.5 ? 0 : c.baseSpeed;
+            const atRedLight = redPhase && (i % 3 === 0) && ((c.dist % 95) < 12);
+            const targetSpd = (distP < 7.5 || atRedLight) ? 0 : c.baseSpeed;
             c.speed += (targetSpd - c.speed) * Math.min(1, dt * 5.0);
 
             c.dist += c.dir * c.speed * dt;
@@ -933,6 +1179,87 @@ export function tickCityNpcs(tSec, playerPose) {
         tailInst.instanceMatrix.needsUpdate = true;
     }
 
+    // 2b. Naolib Chronobus & Urban Cyclists
+    if (_busMeshes && _busData.length > 0) {
+        const { busBodyInst, busStripInst, busGlassInst } = _busMeshes;
+        for (let i = 0; i < _busData.length; i++) {
+            const b = _busData[i];
+            b.dist += b.dir * b.speed * dt;
+            if (b.dist > b.len) { b.dist = b.len; b.dir = -1; }
+            if (b.dist < 0) { b.dist = 0; b.dir = 1; }
+            const s = samplePolyline(b.pts, b.dist);
+            const yaw = b.dir > 0 ? s.yaw : (s.yaw + Math.PI);
+            const gy = getCityGroundHeight(s.x, s.z);
+            _dummy.scale.set(1, 1, 1); _dummy.rotation.set(0, yaw, 0);
+            _dummy.position.set(s.x, gy + 1.38, s.z); _dummy.updateMatrix(); busBodyInst.setMatrixAt(i, _dummy.matrix);
+            _dummy.position.set(s.x, gy + 0.65, s.z); _dummy.updateMatrix(); busStripInst.setMatrixAt(i, _dummy.matrix);
+            _dummy.position.set(s.x, gy + 1.82, s.z); _dummy.updateMatrix(); busGlassInst.setMatrixAt(i, _dummy.matrix);
+        }
+        busBodyInst.instanceMatrix.needsUpdate = true;
+        busStripInst.instanceMatrix.needsUpdate = true;
+        busGlassInst.instanceMatrix.needsUpdate = true;
+    }
+
+    if (_bikeMeshes && _bikeData.length > 0) {
+        const { bikeFrameInst, bikeRiderInst } = _bikeMeshes;
+        for (let i = 0; i < _bikeData.length; i++) {
+            const bk = _bikeData[i];
+            bk.dist += bk.dir * bk.speed * dt;
+            if (bk.dist > bk.len) { bk.dist = bk.len; bk.dir = -1; }
+            if (bk.dist < 0) { bk.dist = 0; bk.dir = 1; }
+            const s = samplePolyline(bk.pts, bk.dist);
+            const yaw = bk.dir > 0 ? s.yaw : (s.yaw + Math.PI);
+            const rx = s.x + Math.cos(yaw) * 2.1, rz = s.z - Math.sin(yaw) * 2.1;
+            const gy = getCityGroundHeight(rx, rz);
+            _dummy.scale.set(1, 1, 1); _dummy.rotation.set(0, yaw, 0);
+            _dummy.position.set(rx, gy + 0.45, rz); _dummy.updateMatrix(); bikeFrameInst.setMatrixAt(i, _dummy.matrix);
+            _dummy.position.set(rx, gy + 1.08, rz); _dummy.updateMatrix(); bikeRiderInst.setMatrixAt(i, _dummy.matrix);
+        }
+        bikeFrameInst.instanceMatrix.needsUpdate = true;
+        bikeRiderInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // 2c. Loire Moored Boats, Navibus Ferries & Soaring Seagulls
+    for (let i = 0; i < _boatUnits.length; i++) {
+        const bt = _boatUnits[i];
+        bt.grp.position.y = 0.05 + Math.sin(tSec * 1.4 + bt.phase) * 0.04;
+        bt.grp.rotation.z = Math.sin(tSec * 1.1 + bt.phase) * 0.02;
+    }
+    for (let i = 0; i < _navibusUnits.length; i++) {
+        const nb = _navibusUnits[i];
+        const segL = Math.hypot(nb.b[0] - nb.a[0], nb.b[1] - nb.a[1]);
+        nb.t += (nb.dir * nb.speed * dt) / Math.max(10, segL);
+        if (nb.t >= 1) { nb.t = 1; nb.dir = -1; }
+        if (nb.t <= 0) { nb.t = 0; nb.dir = 1; }
+        const nx = nb.a[0] + (nb.b[0] - nb.a[0]) * nb.t;
+        const nz = nb.a[1] + (nb.b[1] - nb.a[1]) * nb.t;
+        nb.grp.position.set(nx, 0.06 + Math.sin(tSec * 1.8 + i) * 0.03, nz);
+        nb.grp.rotation.y = Math.atan2((nb.b[0] - nb.a[0]) * nb.dir, (nb.b[1] - nb.a[1]) * nb.dir);
+    }
+    if (_gullMeshes && _gullData.length > 0) {
+        const { wingLInst, wingRInst } = _gullMeshes;
+        for (let i = 0; i < _gullData.length; i++) {
+            const g = _gullData[i];
+            const ang = g.ang + tSec * g.speed;
+            const gx = g.cx + Math.cos(ang) * g.rad;
+            const gz = g.cz + Math.sin(ang) * g.rad;
+            const gy = g.alt + Math.sin(tSec * 0.9 + g.phase) * 1.6;
+            const yaw = -ang;
+            const flap = Math.sin(tSec * 7.5 + g.phase) * 0.42;
+            _legDummy.rotation.order = 'YXZ';
+            _legDummy.scale.set(1, 1, 1);
+            _legDummy.position.set(gx, gy, gz);
+            _legDummy.rotation.set(0, yaw, flap);
+            _legDummy.updateMatrix();
+            wingLInst.setMatrixAt(i, _legDummy.matrix);
+            _legDummy.rotation.set(0, yaw, Math.PI - flap);
+            _legDummy.updateMatrix();
+            wingRInst.setMatrixAt(i, _legDummy.matrix);
+        }
+        wingLInst.instanceMatrix.needsUpdate = true;
+        wingRInst.instanceMatrix.needsUpdate = true;
+    }
+
     // 3. Update Articulated Nantes TAN Tramways (spline-following cars on right-hand rails + station stops)
     const placeOnRail = (pts, dist, dir, doubleTrack) => {
         const s = samplePolyline(pts, Math.max(0, dist));
@@ -946,26 +1273,29 @@ export function tickCityNpcs(tSec, playerPose) {
     const carStep = 7.65;
     for (let i = 0; i < _tramUnits.length; i++) {
         const tr = _tramUnits[i];
+        if (tr.stopCooldown > 0) {
+            tr.stopCooldown = Math.max(0, tr.stopCooldown - dt);
+        }
         if (tr.stopTimer > 0) {
             tr.stopTimer = Math.max(0, tr.stopTimer - dt);
         } else {
             tr.dist += tr.dir * tr.speed * dt;
-            if (tr.dist > tr.len - 10) { tr.dist = tr.len - 10; tr.dir = -1; tr.lastStopIdx = -1; }
-            if (tr.dist < 10) { tr.dist = 10; tr.dir = 1; tr.lastStopIdx = -1; }
+            if (tr.dist > tr.len - 10) { tr.dist = tr.len - 10; tr.dir = -1; tr.lastStopDist = -999; tr.stopCooldown = 4.0; }
+            if (tr.dist < 10) { tr.dist = 10; tr.dir = 1; tr.lastStopDist = -999; tr.stopCooldown = 4.0; }
         }
 
         const pFront = placeOnRail(tr.pts, Math.min(tr.len, Math.max(0, tr.dist + tr.dir * carStep)), tr.dir, tr.doubleTrack);
         const pMid = placeOnRail(tr.pts, tr.dist, tr.dir, tr.doubleTrack);
         const pRear = placeOnRail(tr.pts, Math.min(tr.len, Math.max(0, tr.dist - tr.dir * carStep)), tr.dir, tr.doubleTrack);
 
-        // Brief realistic pause when passing a TAN platform station
-        if (tr.stopTimer <= 0 && tr.stops && tr.stops.length > 0) {
+        // Brief realistic pause at TAN platform station (cooldown + min 45m separation prevents twin-platform lock!)
+        if (tr.stopTimer <= 0 && tr.stopCooldown <= 0 && Math.abs(tr.dist - tr.lastStopDist) >= 45 && tr.stops && tr.stops.length > 0) {
             for (let si = 0; si < tr.stops.length; si++) {
-                if (si === tr.lastStopIdx) continue;
                 const st = tr.stops[si];
-                if (Math.hypot(pMid.x - st[0], pMid.z - st[1]) < 7.5) {
-                    tr.stopTimer = 2.6;
-                    tr.lastStopIdx = si;
+                if (Math.hypot(pMid.x - st[0], pMid.z - st[1]) < 6.0) {
+                    tr.stopTimer = 2.2;
+                    tr.stopCooldown = 8.0;
+                    tr.lastStopDist = tr.dist;
                     break;
                 }
             }

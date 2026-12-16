@@ -1,4 +1,5 @@
 import { THREE, GLTFLoader, MeshoptDecoder } from '../core/libs.js';
+import { setupMaterialForCsm } from './city-postfx.js';
 import {
     buildNantesMonuments,
     tickNantesMonuments,
@@ -6,6 +7,7 @@ import {
     getBridgeElevation,
     wgs84ToLocal
 } from './nantes-monuments.js';
+import { buildNantesPlazas, tickNantesPlazas } from './nantes-plazas.js';
 
 export const CITY_BOUNDS = Object.freeze({
     minX: -1360,
@@ -47,72 +49,91 @@ let _lampConeMat = null;
 let _morrisPosterMat = null;
 let _waterMat = null;
 let _waterBumpTex = null;
+let _terrainMat = null;
+let _puddleMat = null;
+let _puddleInst = null;
+let _rainLines = null;
+let _rainBasePos = null;
+let _trafficRedMat = null;
+let _trafficGreenMat = null;
+let _catenaryWireMat = null;
+const _streetWetTintMats = [];
+const _foliageUniforms = {
+    uTime: { value: 0 },
+    uWindStrength: { value: 1.0 }
+};
 let _waterMaskBytes = null;
 let _waterMaskN = 280;
 let _waterMaskStep = 10;
 let _lastTimeTickAt = 0;
+let _weatherOverride = null;
+let _rainEnabled = false;
+let _rainIntensity = 0;
 
 const _facadeSourceCache = Object.create(null);
 let _barkPair = null;
+let _planeBarkPair = null;
 let _foliageCardTex = null;
+let _magnoliaCardTex = null;
+let _morrisPosterTex = null;
 let _matLibrary = null;
 
 // Clean obstacle-free Nantes GPS plaza coordinates matched to IGN BD TOPO buildings
 const NANTES_LANDMARK_SPECS = [
     {
         id: 'pro_studio',
-        title: 'Tour Bretagne · Studio Pro',
+        title: 'Tour 44 · Studio Pro',
         subtitle: 'Mon Penthouse / Label HQ',
-        district: 'CENTRE · TOUR BRETAGNE',
+        district: 'CENTRE · TOUR 44',
         pos: { x: -20.3, z: -516.9 },
         accentHex: '#fbbf24',
-        billboardTag: 'LABEL HQ · TOUR BRETAGNE',
+        billboardTag: 'LABEL HQ · TOUR 44',
         billboardKind: 'label'
     },
     {
         id: 'showcase_club',
-        title: 'Stereolux · Bounce Live',
+        title: 'Stéréonox · Bounce Live',
         subtitle: 'Lancer un Showcase CCTV',
-        district: 'ÎLE DE NANTES · CRÉATION',
+        district: "L'ÎLE DU SON · QUARTIER PROD",
         pos: { x: -501.2, z: 756.4 },
         accentHex: '#a855f7',
-        billboardTag: 'LIVE CONCERT · STEREOLUX'
+        billboardTag: 'BOUNCE LIVE · STÉRÉONOX'
     },
     {
         id: 'vinyl_shop',
-        title: 'Disquaire Bouffay / Graslin',
+        title: 'Disquaire Buffay / Basslin',
         subtitle: 'Digger des Samples & Licences',
-        district: 'BOUFFAY · GRASLIN',
+        district: 'BUFFAY · BASSLIN',
         pos: { x: 356.2, z: -224.2 },
         accentHex: '#10b981',
-        billboardTag: 'VINYLS & SAMPLES NANTES'
+        billboardTag: 'VINYLS & SAMPLES 44'
     },
     {
         id: 'gear_shop',
-        title: 'Studio+ · Quartier Création',
+        title: 'Studio+ · Quartier Prod',
         subtitle: 'Acheter du Matos & Plugins',
-        district: 'ÎLE DE NANTES · CRÉATION',
+        district: "L'ÎLE DU SON · QUARTIER PROD",
         pos: { x: -196.7, z: 581.6 },
         accentHex: '#38bdf8',
-        billboardTag: 'HARDWARE STORE · NANTES'
+        billboardTag: 'HARDWARE STORE · BOUNCE CITY'
     },
     {
         id: 'bedroom',
-        title: 'Chambre · Les Olivettes',
+        title: "Chambre · Les Oliv'Beats",
         subtitle: 'Rentrer dans ta Chambre',
-        district: 'LES OLIVETTES · MADELEINE',
+        district: "LES OLIV'BEATS · ESTUAIRE",
         pos: { x: 680.8, z: 97.8 },
         accentHex: '#f59e0b',
-        billboardTag: 'SAFEHOUSE · OLIVETTES'
+        billboardTag: "SAFEHOUSE · OLIV'BEATS"
     },
     {
         id: 'rival_hq',
-        title: 'QG Rival · Quai de la Fosse',
+        title: 'QG Rival · Quai de la Basse',
         subtitle: 'Beat Battle & Top 10 Rival',
-        district: 'QUAI DE LA FOSSE · LOIRE',
+        district: 'QUAI DE LA BASSE · LOYRE',
         pos: { x: -617.2, z: 256.4 },
         accentHex: '#fb7185',
-        billboardTag: 'CLASH RIVAL · QUAI DE LA FOSSE',
+        billboardTag: 'QG RIVAL · QUAI DE LA BASSE',
         billboardKind: 'rival'
     }
 ];
@@ -134,16 +155,16 @@ export function getNantesManifest() {
 }
 
 export function getNantesDistrictAt(x, z) {
-    if (z > 320 && z < 470 && Math.abs(x) < 950) return { name: 'PONT & LOIRE · MADELEINE', color: '#06b6d4' };
-    if (z > 960 && x < -450) return { name: 'HANGAR À BANANES · LOIRE', color: '#f43f5e' };
-    if (z >= 450 && x < -380) return { name: 'PARC DES CHANTIERS · NEFS', color: '#a855f7' };
-    if (z >= 380) return { name: 'ÎLE DE NANTES · CRÉATION', color: '#38bdf8' };
-    if (x < -380 && z >= 80 && z < 380) return { name: 'QUAI DE LA FOSSE · LOIRE', color: '#fb7185' };
-    if (x > 520 && z >= -120 && z < 380) return { name: 'LES OLIVETTES · MADELEINE', color: '#f59e0b' };
-    if (x > 650 && z < -250) return { name: 'JARDIN DES PLANTES · GARE', color: '#10b981' };
-    if (z < -920 && x > -250 && x < 550) return { name: 'ÎLE DE VERSAILLES · ERDRE', color: '#34d399' };
-    if (x > 120 && x < 720 && z < 60 && z > -650) return { name: 'BOUFFAY · CHÂTEAU DES DUCS', color: '#f59e0b' };
-    return { name: 'CENTRE · TOUR BRETAGNE', color: '#fbbf24' };
+    if (z > 320 && z < 470 && Math.abs(x) < 950) return { name: 'PONT & LOYRE · ESTUAIRE', color: '#06b6d4' };
+    if (z > 960 && x < -450) return { name: 'HANGAR À PLATINES · LOYRE', color: '#f43f5e' };
+    if (z >= 450 && x < -380) return { name: 'PARC DES NEFS · STUDIO', color: '#a855f7' };
+    if (z >= 380) return { name: "L'ÎLE DU SON · QUARTIER PROD", color: '#38bdf8' };
+    if (x < -380 && z >= 80 && z < 380) return { name: 'QUAI DE LA BASSE · LOYRE', color: '#fb7185' };
+    if (x > 520 && z >= -120 && z < 380) return { name: "LES OLIV'BEATS · ESTUAIRE", color: '#f59e0b' };
+    if (x > 650 && z < -250) return { name: 'JARDIN DES SAMPLES · GARE', color: '#10b981' };
+    if (z < -920 && x > -250 && x < 550) return { name: "ÎLE DU CANAL · L'ERDE", color: '#34d399' };
+    if (x > 120 && x < 720 && z < 60 && z > -650) return { name: 'BUFFAY · FORT DES DUCS', color: '#f59e0b' };
+    return { name: 'CENTRE · TOUR 44', color: '#fbbf24' };
 }
 
 export function sampleNantesMnt(x, z) {
@@ -214,8 +235,9 @@ function makeScaledCanvasTexture(canvas, isSrgb, rx = 1, ry = 1) {
 function getDistrictFacadeCanvases(style) {
     if (_facadeSourceCache[style]) return _facadeSourceCache[style];
 
-    const W = 512;
-    const H = 512;
+    const isShop = style === 'shopfront';
+    const W = 1024;
+    const H = isShop ? 512 : 1024;
     const colC = document.createElement('canvas'); colC.width = W; colC.height = H;
     const bumpC = document.createElement('canvas'); bumpC.width = W; bumpC.height = H;
     const roughC = document.createElement('canvas'); roughC.width = W; roughC.height = H;
@@ -227,125 +249,121 @@ function getDistrictFacadeCanvases(style) {
     const eCtx = emC.getContext('2d');
 
     eCtx.fillStyle = '#000000'; eCtx.fillRect(0, 0, W, H);
-    rCtx.fillStyle = 'rgb(220,220,220)'; rCtx.fillRect(0, 0, W, H);
-    bCtx.fillStyle = 'rgb(155,155,155)'; bCtx.fillRect(0, 0, W, H);
+    rCtx.fillStyle = 'rgb(224,224,224)'; rCtx.fillRect(0, 0, W, H);
+    bCtx.fillStyle = 'rgb(150,150,150)'; bCtx.fillRect(0, 0, W, H);
 
-    // Special Ground-Floor Commercial Storefront Material (vitrines, awnings, doors)
-    if (style === 'shopfront') {
-        cCtx.fillStyle = '#221f1c';
+    // Ground-Floor Commercial Storefronts & Historic Carriage Doors (8 bays x 128px on 1024x512)
+    if (isShop) {
+        cCtx.fillStyle = '#dfd6c2';
         cCtx.fillRect(0, 0, W, H);
-        // Granite base kickplate & upper transom cornice
-        cCtx.fillStyle = '#3b3733';
-        cCtx.fillRect(0, H - 56, W, 56);
-        cCtx.fillStyle = '#4f4a44';
-        cCtx.fillRect(0, 0, W, 38);
-        bCtx.fillStyle = 'rgb(235,235,235)';
-        bCtx.fillRect(0, 0, W, 38);
-        bCtx.fillRect(0, H - 56, W, 56);
+        // Mineral tuffeau stone texture across ground floor pilasters
+        for (let i = 0; i < 1600; i++) {
+            const sx = (i * 197) % W, sy = (i * 113) % H;
+            cCtx.fillStyle = i % 2 === 0 ? 'rgba(255,250,240,0.08)' : 'rgba(90,78,60,0.07)';
+            cCtx.fillRect(sx, sy, 6, 4);
+        }
+        // Granite plinth kickplate & upper molded stringcourse
+        cCtx.fillStyle = '#4e4b47';
+        cCtx.fillRect(0, H - 54, W, 54);
+        cCtx.fillStyle = '#d3c9b3';
+        cCtx.fillRect(0, 0, W, 36);
+        bCtx.fillStyle = 'rgb(230,230,230)';
+        bCtx.fillRect(0, 0, W, 36);
+        bCtx.fillRect(0, H - 54, W, 54);
 
-        const shopColors = ['#1d3228', '#4a1b20', '#1d2738', '#3d281b'];
+        const shopColors = ['#1f342b', '#4d2326', '#212b3d', '#3e2d20', '#2b3329', '#382a38'];
         const awningColors = [
-            ['#6b1d24', '#d8d2c5'],
-            ['#174536', '#dcd7ca'],
-            ['#1e2f52', '#d8dce3'],
-            ['#5c3518', '#e2d7c2']
+            ['#6b2429', '#e2dccf'],
+            ['#1d4537', '#e0dbd0'],
+            null,
+            ['#26344a', '#26344a'],
+            ['#5c381c', '#e6dcc8'],
+            null
         ];
-        for (let b = 0; b < 4; b++) {
+        const shopSigns = ['BOULANGERIE', 'LIBRAIRIE', 'PORTE COCHÈRE', 'CAFÉ DES ARTS', 'TORRÉFACTEUR', 'PORTE COCHÈRE', 'DISQUAIRE', 'FLEURISTE'];
+        for (let b = 0; b < 8; b++) {
             const bx = b * 128;
-            // Timber shopfront panel + upper signboard fascia
-            cCtx.fillStyle = shopColors[b % shopColors.length];
-            cCtx.fillRect(bx + 6, 44, 116, H - 100);
-            cCtx.fillStyle = '#181a1f';
-            cCtx.fillRect(bx + 10, 48, 108, 18);
-            cCtx.fillStyle = 'rgba(226,215,194,0.45)';
-            cCtx.fillRect(bx + 22, 54, 84, 5);
+            const isDoorBay = (b === 2 || b === 5);
 
-            // Striped Nantes café/boutique awning band
-            const [c1, c2] = awningColors[b % awningColors.length];
-            for (let s = 0; s < 8; s++) {
-                cCtx.fillStyle = (s % 2 === 0) ? c1 : c2;
-                cCtx.fillRect(bx + 6 + s * 14.5, 68, 14.5, 34);
+            if (isDoorBay) {
+                // Historic arched tuffeau stone carriage entrance (porte cochère)
+                cCtx.fillStyle = '#cfc4ae';
+                cCtx.fillRect(bx + 12, 52, 104, H - 106);
+                cCtx.fillStyle = '#e7dfd0';
+                cCtx.fillRect(bx + 20, 62, 88, H - 116);
+                cCtx.fillStyle = '#38261a';
+                cCtx.fillRect(bx + 28, 86, 72, H - 140);
+                // Fanlight transom + carved stone keystone
+                cCtx.fillStyle = '#1b2633';
+                cCtx.beginPath();
+                cCtx.arc(bx + 64, 130, 36, Math.PI, 0);
+                cCtx.fill();
+                eCtx.fillStyle = 'rgba(255, 214, 150, 0.35)';
+                eCtx.beginPath();
+                eCtx.arc(bx + 64, 130, 32, Math.PI, 0);
+                eCtx.fill();
+                cCtx.fillStyle = '#efe8d8';
+                cCtx.fillRect(bx + 58, 72, 12, 18);
+                // Twin wooden door leaves + brass knockers
+                cCtx.strokeStyle = '#24170f';
+                cCtx.lineWidth = 3;
+                cCtx.beginPath(); cCtx.moveTo(bx + 64, 132); cCtx.lineTo(bx + 64, H - 54); cCtx.stroke();
+                cCtx.fillStyle = '#d4af37';
+                cCtx.fillRect(bx + 56, H * 0.56, 4, 6);
+                cCtx.fillRect(bx + 68, H * 0.56, 4, 6);
+                continue;
             }
 
-            // Diversified Ground-Floor Bays (Café, Closed Boutique/Door, Disquaire, Brasserie)
-            const vx = bx + 16, vy = 110, vw = 96, vh = 284;
-            if (b === 1) {
-                // Bay 1: Closed boutique / recessed dark oak & stone entrance door
-                cCtx.fillStyle = '#2d241e';
-                cCtx.fillRect(bx + 12, vy, vw + 8, vh + 14);
-                cCtx.fillStyle = '#0e1520';
-                cCtx.fillRect(vx + 8, vy + 10, vw - 16, vh * 0.46);
-                cCtx.fillStyle = '#3b2c22';
-                cCtx.fillRect(vx + 10, vy + vh * 0.50, vw - 20, vh * 0.50);
-                cCtx.fillStyle = '#cbd5e1';
-                cCtx.fillRect(vx + 18, vy + vh * 0.72, 8, 4);
-                rCtx.fillStyle = 'rgb(42,42,42)';
-                rCtx.fillRect(vx + 8, vy + 10, vw - 16, vh * 0.46);
-                eCtx.fillStyle = '#1e293b';
-                eCtx.fillRect(vx + 10, vy + 12, vw - 20, vh * 0.42);
-            } else {
-                const vGrad = cCtx.createLinearGradient(vx, vy, vx, vy + vh);
-                if (b === 0) {
-                    vGrad.addColorStop(0, '#3a2614');
-                    vGrad.addColorStop(0.55, '#613c1a');
-                    vGrad.addColorStop(1, '#1c1209');
-                } else if (b === 2) {
-                    vGrad.addColorStop(0, '#352b1d');
-                    vGrad.addColorStop(0.55, '#66502e');
-                    vGrad.addColorStop(1, '#1e170e');
-                } else {
-                    vGrad.addColorStop(0, '#382a1a');
-                    vGrad.addColorStop(0.55, '#6e4c21');
-                    vGrad.addColorStop(1, '#20160a');
-                }
-                cCtx.fillStyle = vGrad;
-                cCtx.fillRect(vx, vy, vw, vh);
-                rCtx.fillStyle = 'rgb(26,26,26)';
-                rCtx.fillRect(vx, vy, vw, vh);
-                bCtx.fillStyle = 'rgb(40,40,40)';
-                bCtx.fillRect(vx, vy, vw, vh);
+            const sIdx = b > 5 ? b - 2 : (b > 2 ? b - 1 : b);
+            cCtx.fillStyle = shopColors[sIdx % shopColors.length];
+            cCtx.fillRect(bx + 6, 42, 116, H - 96);
+            cCtx.fillStyle = '#15181e';
+            cCtx.fillRect(bx + 10, 48, 108, 24);
+            cCtx.fillStyle = '#ede4d2';
+            cCtx.font = 'bold 10px sans-serif';
+            cCtx.textAlign = 'center';
+            cCtx.fillText(shopSigns[b], bx + 64, 64);
+            eCtx.fillStyle = 'rgba(255, 224, 170, 0.32)';
+            eCtx.fillRect(bx + 16, 52, 96, 14);
 
-                const eGrad = eCtx.createLinearGradient(vx, vy, vx, vy + vh);
-                if (b === 0) {
-                    // Café / Bar warm amber
-                    eGrad.addColorStop(0, '#f59e0b');
-                    eGrad.addColorStop(0.60, '#78350f');
-                    eGrad.addColorStop(1, '#291507');
-                } else if (b === 2) {
-                    // Disquaire / Librairie softer warm-gold
-                    eGrad.addColorStop(0, '#fcd38d');
-                    eGrad.addColorStop(0.58, '#9a5b13');
-                    eGrad.addColorStop(1, '#26180a');
-                } else {
-                    // Brasserie / Boulangerie warm tungsten
-                    eGrad.addColorStop(0, '#fbbf24');
-                    eGrad.addColorStop(0.58, '#6b3b0e');
-                    eGrad.addColorStop(1, '#1f1308');
+            const awn = awningColors[sIdx % awningColors.length];
+            if (awn) {
+                for (let s = 0; s < 8; s++) {
+                    cCtx.fillStyle = (s % 2 === 0) ? awn[0] : awn[1];
+                    cCtx.fillRect(bx + 6 + s * 14.5, 76, 14.5, 30);
                 }
-                eCtx.fillStyle = eGrad;
-                eCtx.fillRect(vx + 3, vy + 3, vw - 6, vh - 6);
-
-                // Silhouetted interior counter / racks & transom mullions
-                cCtx.fillStyle = 'rgba(18, 14, 11, 0.72)';
-                eCtx.fillStyle = '#090705';
-                if (b === 0) {
-                    cCtx.fillRect(vx + 6, vy + vh * 0.64, vw - 12, vh * 0.34);
-                    eCtx.fillRect(vx + 6, vy + vh * 0.64, vw - 12, vh * 0.34);
-                } else if (b === 2) {
-                    cCtx.fillRect(vx + 8, vy + vh * 0.42, 34, vh * 0.56);
-                    cCtx.fillRect(vx + 50, vy + vh * 0.52, 36, vh * 0.46);
-                    eCtx.fillRect(vx + 8, vy + vh * 0.42, 34, vh * 0.56);
-                    eCtx.fillRect(vx + 50, vy + vh * 0.52, 36, vh * 0.46);
-                }
-
-                // Shop transom bar & glass mullions
-                cCtx.fillStyle = '#181615';
-                cCtx.fillRect(vx + vw * 0.62, vy, 5, vh);
-                cCtx.fillRect(vx, vy + vh * 0.24, vw, 5);
-                eCtx.fillStyle = '#000000';
-                eCtx.fillRect(vx + vw * 0.62, vy, 5, vh);
-                eCtx.fillRect(vx, vy + vh * 0.24, vw, 5);
             }
+
+            const vx = bx + 16, vy = awn ? 114 : 84, vw = 96, vh = H - 62 - (awn ? 114 : 84);
+            const vGrad = cCtx.createLinearGradient(vx, vy, vx, vy + vh);
+            vGrad.addColorStop(0, sIdx % 2 === 0 ? '#2b333d' : '#352a1e');
+            vGrad.addColorStop(0.55, sIdx % 2 === 0 ? '#50422f' : '#634b2b');
+            vGrad.addColorStop(1, '#191410');
+            cCtx.fillStyle = vGrad;
+            cCtx.fillRect(vx, vy, vw, vh);
+            rCtx.fillStyle = 'rgb(28,28,28)';
+            rCtx.fillRect(vx, vy, vw, vh);
+            bCtx.fillStyle = 'rgb(48,48,48)';
+            bCtx.fillRect(vx, vy, vw, vh);
+
+            const eGrad = eCtx.createLinearGradient(vx, vy, vx, vy + vh);
+            eGrad.addColorStop(0, sIdx % 3 === 0 ? '#f6b352' : '#fcd894');
+            eGrad.addColorStop(0.62, '#7d4316');
+            eGrad.addColorStop(1, '#241408');
+            eCtx.fillStyle = eGrad;
+            eCtx.fillRect(vx + 3, vy + 3, vw - 6, vh - 6);
+
+            // Subtle display shelves / tables silhouettes + thin mullions
+            cCtx.fillStyle = 'rgba(18, 14, 11, 0.65)';
+            eCtx.fillStyle = '#090705';
+            cCtx.fillRect(vx + 6, vy + vh * 0.62, vw - 12, vh * 0.36);
+            eCtx.fillRect(vx + 6, vy + vh * 0.62, vw - 12, vh * 0.36);
+            cCtx.fillStyle = '#1c1917';
+            cCtx.fillRect(vx + vw * 0.65, vy, 4, vh);
+            cCtx.fillRect(vx, vy + vh * 0.25, vw, 4);
+            eCtx.fillStyle = '#000000';
+            eCtx.fillRect(vx + vw * 0.65, vy, 4, vh);
+            eCtx.fillRect(vx, vy + vh * 0.25, vw, 4);
         }
         const res = { colC, bumpC, roughC, emC };
         _facadeSourceCache[style] = res;
@@ -354,83 +372,103 @@ function getDistrictFacadeCanvases(style) {
 
     const cfg = {
         tuffeau: {
-            base: '#e4dcc8', mortar: '#c6bca4', ledge: '#efe9da', frame: '#2c2723',
-            rows: 3, cols: 4, sillH: 9, hasBalcony: true, glassTop: '#1b2b3b', glassBot: '#38516b', emCol: '#ffdf9e'
+            base: '#e4dcc9', mortar: '#cfc6b1', ledge: '#efe8d8', frame: '#383028', shutter: '#58676d',
+            rows: 3, cols: 4, sillH: 18, hasBalcony: true, hasShutters: true, archedTop: false,
+            glassTop: '#1c2b3a', glassBot: '#355069', emCol: '#ffdf9e'
+        },
+        feydeau: {
+            base: '#e5dcc6', mortar: '#c9bfaa', ledge: '#f2ecdc', frame: '#332b22', shutter: '#5c695e',
+            rows: 3, cols: 4, sillH: 20, hasBalcony: true, hasShutters: true, archedTop: true,
+            glassTop: '#182736', glassBot: '#314b64', emCol: '#ffd895'
         },
         colombage: {
-            base: '#dcc8a4', mortar: '#b8a07a', ledge: '#432e21', frame: '#322218',
-            rows: 3, cols: 4, sillH: 10, hasBalcony: false, glassTop: '#182430', glassBot: '#2e4154', emCol: '#ffd089'
+            base: '#dfd0b3', mortar: '#bfa885', ledge: '#432e21', frame: '#35251a', shutter: '#523b2c',
+            rows: 3, cols: 4, sillH: 18, hasBalcony: false, hasShutters: true, archedTop: false,
+            glassTop: '#182430', glassBot: '#2e4154', emCol: '#ffd089'
         },
         haussmann: {
-            base: '#cfc5b0', mortar: '#aba08b', ledge: '#e2dac8', frame: '#2a2723',
-            rows: 3, cols: 4, sillH: 8, hasBalcony: true, glassTop: '#1c2b3a', glassBot: '#39526b', emCol: '#ffd89a'
+            base: '#d4cab6', mortar: '#b8ae99', ledge: '#e5ded0', frame: '#302c28', shutter: '#4d5866',
+            rows: 3, cols: 4, sillH: 18, hasBalcony: true, hasShutters: false, archedTop: false,
+            glassTop: '#1c2c3c', glassBot: '#39526b', emCol: '#ffd89a'
         },
         brick: {
-            base: '#8c5543', mortar: '#665b53', ledge: '#d9d0bd', frame: '#1f2329',
-            rows: 4, cols: 4, sillH: 7, hasBalcony: false, glassTop: '#172330', glassBot: '#2f455c', emCol: '#ffe2a8'
+            base: '#8d5644', mortar: '#6e625a', ledge: '#dfd6c4', frame: '#242830', shutter: '#3e4e57',
+            rows: 4, cols: 4, sillH: 14, hasBalcony: false, hasShutters: false, archedTop: false,
+            glassTop: '#172330', glassBot: '#2f455c', emCol: '#ffe2a8'
         },
         beton50: {
-            base: '#a6acb5', mortar: '#848b96', ledge: '#c3c8d1', frame: '#1d222b',
-            rows: 4, cols: 4, sillH: 6, hasBalcony: false, glassTop: '#182433', glassBot: '#31465f', emCol: '#fdecc4'
+            base: '#aeb4bd', mortar: '#8d949e', ledge: '#c8cdd6', frame: '#222833', shutter: '#475569',
+            rows: 4, cols: 4, sillH: 14, hasBalcony: false, hasShutters: false, archedTop: false,
+            glassTop: '#1b2838', glassBot: '#344b64', emCol: '#fdecc4'
         },
         modern: {
-            base: '#4a5260', mortar: '#323845', ledge: '#677182', frame: '#11151d',
-            rows: 4, cols: 4, sillH: 6, hasBalcony: false, glassTop: '#152232', glassBot: '#293e58', emCol: '#fde68a'
+            base: '#4e5766', mortar: '#363d4a', ledge: '#6e798c', frame: '#151a24', shutter: null,
+            rows: 4, cols: 4, sillH: 12, hasBalcony: false, hasShutters: false, archedTop: false,
+            glassTop: '#172739', glassBot: '#2d445f', emCol: '#fde68a'
         },
         tower: {
-            base: '#253142', mortar: '#192230', ledge: '#4a5a72', frame: '#111926',
-            rows: 4, cols: 5, sillH: 5, hasBalcony: false, glassTop: '#16283e', glassBot: '#345376', emCol: '#e2f0ff'
+            base: '#253142', mortar: '#192230', ledge: '#4a5a72', frame: '#111926', shutter: null,
+            rows: 4, cols: 5, sillH: 10, hasBalcony: false, hasShutters: false, archedTop: false,
+            glassTop: '#16283e', glassBot: '#345376', emCol: '#e2f0ff'
         }
     }[style] || {
-        base: '#9ca3af', mortar: '#6b7280', ledge: '#cbd5e1', frame: '#111827',
-        rows: 4, cols: 4, sillH: 6, hasBalcony: false, glassTop: '#172434', glassBot: '#2e455d', emCol: '#fde68a'
+        base: '#9ca3af', mortar: '#6b7280', ledge: '#cbd5e1', frame: '#111827', shutter: null,
+        rows: 4, cols: 4, sillH: 12, hasBalcony: false, hasShutters: false, archedTop: false,
+        glassTop: '#172434', glassBot: '#2e455d', emCol: '#fde68a'
     };
 
     cCtx.fillStyle = cfg.base;
     cCtx.fillRect(0, 0, W, H);
 
-    if (style === 'tuffeau' || style === 'haussmann') {
-        const stoneH = 32, stoneW = 96;
+    if (style === 'tuffeau' || style === 'haussmann' || style === 'feydeau') {
+        const stoneH = 44, stoneW = 128;
         cCtx.strokeStyle = cfg.mortar;
-        cCtx.lineWidth = 2;
+        cCtx.lineWidth = 1.6;
         for (let sy = 0; sy < H; sy += stoneH) {
-            const off = ((sy / stoneH) % 2) * (stoneW / 2);
+            const off = (Math.floor(sy / stoneH) % 2) * (stoneW / 2);
             cCtx.beginPath(); cCtx.moveTo(0, sy); cCtx.lineTo(W, sy); cCtx.stroke();
             for (let sx = -stoneW; sx < W + stoneW; sx += stoneW) {
-                const tint = (((sy * 11 + sx) % 7) - 3) * 2;
-                const baseRGB = style === 'tuffeau' ? [228, 220, 200] : [207, 197, 176];
-                cCtx.fillStyle = `rgb(${baseRGB[0] + tint}, ${baseRGB[1] + tint}, ${baseRGB[2] + tint})`;
+                const tint = (((sy * 11 + sx) % 9) - 4) * 1.8;
+                const baseRGB = style === 'feydeau' ? [232, 223, 202] : (style === 'tuffeau' ? [228, 220, 201] : [212, 202, 182]);
+                cCtx.fillStyle = `rgb(${Math.round(baseRGB[0] + tint)}, ${Math.round(baseRGB[1] + tint)}, ${Math.round(baseRGB[2] + tint)})`;
                 cCtx.fillRect(sx + off + 1, sy + 1, stoneW - 2, stoneH - 2);
-                bCtx.fillStyle = 'rgb(165,165,165)';
+                bCtx.fillStyle = 'rgb(164,164,164)';
                 bCtx.fillRect(sx + off + 1, sy + 1, stoneW - 2, stoneH - 2);
             }
         }
+        // Subtle mineral limestone speckles
+        for (let i = 0; i < 3600; i++) {
+            const hx = (i * 193) % W, hy = (i * 317) % H;
+            cCtx.fillStyle = i % 2 === 0 ? 'rgba(255,252,244,0.06)' : 'rgba(84,72,56,0.05)';
+            cCtx.fillRect(hx, hy, 4, 3);
+        }
+        cCtx.fillStyle = 'rgba(28, 24, 20, 0.05)';
+        cCtx.fillRect(0, 0, W, 28);
     } else if (style === 'colombage') {
-        // Medieval Bouffay half-timbering dark oak beam framework + plaster bays
         cCtx.fillStyle = '#3b281c';
         bCtx.fillStyle = 'rgb(215,215,215)';
-        for (let x = 0; x <= W; x += 128) {
-            cCtx.fillRect(x - 6, 0, 12, H);
-            bCtx.fillRect(x - 6, 0, 12, H);
+        for (let x = 0; x <= W; x += 256) {
+            cCtx.fillRect(x - 10, 0, 20, H);
+            bCtx.fillRect(x - 10, 0, 20, H);
         }
-        for (let x = 0; x < W; x += 64) {
-            cCtx.fillRect(x - 3, 0, 6, H);
+        for (let x = 0; x < W; x += 128) {
+            cCtx.fillRect(x - 5, 0, 10, H);
         }
         const rH = H / cfg.rows;
         cCtx.strokeStyle = '#3b281c';
-        cCtx.lineWidth = 7;
+        cCtx.lineWidth = 11;
         for (let r = 0; r < cfg.rows; r++) {
             const y0 = r * rH;
             cCtx.beginPath();
             for (let cIdx = 0; cIdx < cfg.cols; cIdx++) {
-                const x0 = cIdx * 128;
-                cCtx.moveTo(x0, y0); cCtx.lineTo(x0 + 128, y0 + rH);
-                cCtx.moveTo(x0 + 128, y0); cCtx.lineTo(x0, y0 + rH);
+                const x0 = cIdx * 256;
+                cCtx.moveTo(x0, y0); cCtx.lineTo(x0 + 256, y0 + rH);
+                cCtx.moveTo(x0 + 256, y0); cCtx.lineTo(x0, y0 + rH);
             }
             cCtx.stroke();
         }
     } else if (style === 'brick') {
-        const bH = 12, bW = 36;
+        const bH = 20, bW = 56;
         const shades = ['#8c5443', '#7d4838', '#99604d', '#734235'];
         cCtx.fillStyle = cfg.mortar;
         cCtx.fillRect(0, 0, W, H);
@@ -439,23 +477,33 @@ function getDistrictFacadeCanvases(style) {
             const off = (rowNum % 2) * (bW / 2);
             for (let bx = -bW; bx < W + bW; bx += bW) {
                 cCtx.fillStyle = shades[Math.abs((rowNum * 5 + Math.floor(bx / bW) * 11) % shades.length)];
-                cCtx.fillRect(bx + off + 1, by + 1, bW - 2, bH - 2);
+                cCtx.fillRect(bx + off + 2, by + 2, bW - 4, bH - 4);
             }
             rowNum++;
         }
-        // Tuffeau corner stone quoins (classic Nantes brique & tuffeau)
-        for (let by = 0; by < H; by += 28) {
+        for (let by = 0; by < H; by += 52) {
             cCtx.fillStyle = '#dfd6c2';
-            cCtx.fillRect(0, by, 20, 24);
-            cCtx.fillRect(W - 20, by, 20, 24);
+            cCtx.fillRect(0, by, 36, 46);
+            cCtx.fillRect(W - 36, by, 36, 46);
         }
     } else if (style === 'beton50') {
-        // Postwar vertical concrete pilasters
-        cCtx.fillStyle = '#9299a3';
+        // Postwar concrete grid with varied panel joints & textured spandrels
+        for (let y = 0; y < H; y += 64) {
+            cCtx.strokeStyle = 'rgba(70,76,86,0.22)';
+            cCtx.lineWidth = 2;
+            cCtx.beginPath(); cCtx.moveTo(0, y); cCtx.lineTo(W, y); cCtx.stroke();
+        }
+        cCtx.fillStyle = '#9aa1ab';
+        for (let x = 0; x < W; x += 256) {
+            cCtx.fillRect(x, 0, 32, H);
+            bCtx.fillStyle = 'rgb(220,220,220)';
+            bCtx.fillRect(x, 0, 32, H);
+        }
+    } else if (style === 'modern') {
+        // Architectural cladding bands + subtle anodized panels
         for (let x = 0; x < W; x += 128) {
-            cCtx.fillRect(x, 0, 18, H);
-            bCtx.fillStyle = 'rgb(225,225,225)';
-            bCtx.fillRect(x, 0, 18, H);
+            cCtx.fillStyle = (x / 128) % 2 === 0 ? '#4d5766' : '#576171';
+            cCtx.fillRect(x, 0, 126, H);
         }
     } else if (style === 'tower') {
         rCtx.fillStyle = 'rgb(115,115,115)';
@@ -469,29 +517,69 @@ function getDistrictFacadeCanvases(style) {
         const fTop = r * rowH;
         cCtx.fillStyle = cfg.ledge;
         cCtx.fillRect(0, fTop, W, cfg.sillH);
-        const ao = cCtx.createLinearGradient(0, fTop + cfg.sillH, 0, fTop + cfg.sillH + 10);
-        ao.addColorStop(0, 'rgba(0,0,0,0.28)');
+        const ao = cCtx.createLinearGradient(0, fTop + cfg.sillH, 0, fTop + cfg.sillH + 18);
+        ao.addColorStop(0, 'rgba(0,0,0,0.24)');
         ao.addColorStop(1, 'rgba(0,0,0,0)');
         cCtx.fillStyle = ao;
-        cCtx.fillRect(0, fTop + cfg.sillH, W, 10);
-        bCtx.fillStyle = 'rgb(235,235,235)';
+        cCtx.fillRect(0, fTop + cfg.sillH, W, 18);
+        bCtx.fillStyle = 'rgb(232,232,232)';
         bCtx.fillRect(0, fTop, W, cfg.sillH);
 
         for (let col = 0; col < cfg.cols; col++) {
-            const padX = style === 'tower' ? 6 : 18;
-            const padY = style === 'tower' ? 10 : 18;
-            const wx = col * colW + padX;
+            // Authentic Nantes stone-to-glass ratio (~55-60% limestone around tall 1:1.95 casements)
+            const isClassic = (style === 'tuffeau' || style === 'feydeau' || style === 'haussmann' || style === 'colombage' || style === 'brick');
+            const padX = style === 'tower' ? 14 : (isClassic ? Math.round(colW * 0.275) : Math.round(colW * 0.16));
+            const padY = style === 'tower' ? 18 : (isClassic ? Math.round(rowH * 0.145) : Math.round(rowH * 0.14));
+            const asymShift = (style === 'beton50' || style === 'modern') ? (((r + col) % 2) * 10 - 5) : 0;
+            const wx = col * colW + padX + asymShift;
             const wy = fTop + cfg.sillH + padY;
             const ww = colW - padX * 2;
-            const wh = rowH - cfg.sillH - padY * 1.8;
+            const wh = rowH - cfg.sillH - padY * 1.65;
 
-            // Tuffeau & Brick windows get pale limestone lintel surrounds
-            if (style === 'brick' || style === 'tuffeau') {
-                cCtx.fillStyle = '#eae2cf';
-                cCtx.fillRect(wx - 7, wy - 7, ww + 14, wh + 14);
+            if (style !== 'tower' && style !== 'modern') {
+                const streak = cCtx.createLinearGradient(wx, wy + wh, wx, wy + wh + 28);
+                streak.addColorStop(0, 'rgba(30, 25, 20, 0.20)');
+                streak.addColorStop(1, 'rgba(30, 25, 20, 0)');
+                cCtx.fillStyle = streak;
+                cCtx.fillRect(wx - 4, wy + wh + 3, ww + 8, 28);
             }
+
+            const winHash = Math.abs(Math.sin((r * 23 + col * 41 + style.length * 11) * 12.9898) * 43758.5453) % 1;
+
+            if (cfg.hasShutters && cfg.shutter && winHash > 0.22) {
+                const sw = 22;
+                cCtx.fillStyle = cfg.shutter;
+                cCtx.fillRect(wx - sw - 8, wy + 4, sw, wh - 4);
+                cCtx.fillRect(wx + ww + 8, wy + 4, sw, wh - 4);
+                bCtx.fillStyle = 'rgb(195,195,195)';
+                bCtx.fillRect(wx - sw - 8, wy + 4, sw, wh - 4);
+                bCtx.fillRect(wx + ww + 8, wy + 4, sw, wh - 4);
+                cCtx.fillStyle = 'rgba(0,0,0,0.22)';
+                for (let ly = wy + 12; ly < wy + wh - 8; ly += 10) {
+                    cCtx.fillRect(wx - sw - 6, ly, sw - 4, 3);
+                    cCtx.fillRect(wx + ww + 10, ly, sw - 4, 3);
+                }
+            }
+
+            if (style === 'brick' || style === 'tuffeau' || style === 'feydeau' || style === 'haussmann') {
+                cCtx.fillStyle = style === 'feydeau' ? '#f1ead8' : '#ece4d2';
+                cCtx.fillRect(wx - 9, wy - 10, ww + 18, wh + 18);
+                bCtx.fillStyle = 'rgb(205,205,205)';
+                bCtx.fillRect(wx - 9, wy - 10, ww + 18, wh + 18);
+            }
+            if (cfg.archedTop) {
+                cCtx.fillStyle = '#ddd3be';
+                cCtx.beginPath();
+                cCtx.arc(wx + ww * 0.5, wy + 10, ww * 0.48, Math.PI, 0);
+                cCtx.fill();
+                cCtx.fillStyle = '#f3ede0';
+                cCtx.fillRect(wx + ww * 0.5 - 10, wy - 24, 20, 24);
+                bCtx.fillStyle = 'rgb(245,245,245)';
+                bCtx.fillRect(wx + ww * 0.5 - 10, wy - 24, 20, 24);
+            }
+
             cCtx.fillStyle = cfg.frame;
-            cCtx.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+            cCtx.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
 
             const gGrad = cCtx.createLinearGradient(wx, wy, wx + ww * 0.4, wy + wh);
             gGrad.addColorStop(0, cfg.glassTop);
@@ -500,7 +588,7 @@ function getDistrictFacadeCanvases(style) {
             cCtx.fillStyle = gGrad;
             cCtx.fillRect(wx, wy, ww, wh);
 
-            cCtx.fillStyle = 'rgba(205, 228, 255, 0.12)';
+            cCtx.fillStyle = 'rgba(205, 228, 255, 0.14)';
             cCtx.beginPath();
             cCtx.moveTo(wx, wy + wh * 0.25);
             cCtx.lineTo(wx + ww * 0.65, wy);
@@ -509,46 +597,69 @@ function getDistrictFacadeCanvases(style) {
             cCtx.closePath();
             cCtx.fill();
 
-            rCtx.fillStyle = 'rgb(28, 28, 28)';
+            rCtx.fillStyle = 'rgb(24, 24, 24)';
             rCtx.fillRect(wx, wy, ww, wh);
-            bCtx.fillStyle = 'rgb(40, 40, 40)';
+            bCtx.fillStyle = 'rgb(42, 42, 42)';
             bCtx.fillRect(wx, wy, ww, wh);
 
-            cCtx.fillStyle = cfg.frame;
-            cCtx.fillRect(wx + ww * 0.5 - 1.5, wy, 3, wh);
-            cCtx.fillRect(wx, wy + wh * 0.45, ww, 3);
+            // Fine French 6-pane casement sash mullions (cream/off-white for historic styles)
+            const sashCol = isClassic ? '#e4dfd2' : cfg.frame;
+            cCtx.fillStyle = sashCol;
+            cCtx.fillRect(wx + ww * 0.5 - 2.5, wy, 5, wh);
+            cCtx.fillRect(wx, wy + wh * 0.34, ww, 4);
+            cCtx.fillRect(wx, wy + wh * 0.68, ww, 3.5);
 
+            // Ornate wrought-iron Nantes guardrails / balcony grilles
             if (cfg.hasBalcony) {
-                const railTop = wy + wh * 0.64;
+                const railTop = wy + wh * 0.66;
                 cCtx.fillStyle = '#18181b';
-                cCtx.fillRect(wx - 4, railTop, ww + 8, 3);
-                for (let rx = wx; rx <= wx + ww; rx += 8) {
-                    cCtx.fillRect(rx, railTop, 2, wy + wh - railTop);
+                cCtx.fillRect(wx - 7, railTop, ww + 14, 5);
+                cCtx.fillRect(wx - 7, wy + wh + 2, ww + 14, 4);
+                for (let rx = wx; rx <= wx + ww; rx += 13) {
+                    cCtx.fillRect(rx, railTop, 2.5, wy + wh - railTop + 2);
+                    if (rx + 6 <= wx + ww) {
+                        cCtx.beginPath();
+                        cCtx.arc(rx + 6.5, (railTop + wy + wh) * 0.5, 4.5, 0, Math.PI * 2);
+                        cCtx.strokeStyle = '#18181b';
+                        cCtx.lineWidth = 1.6;
+                        cCtx.stroke();
+                    }
                 }
             }
 
-            const hash = Math.abs(Math.sin((r * 23 + col * 41 + style.length * 11) * 12.9898) * 43758.5453) % 1;
-            if (hash > 0.62) {
+            if (winHash > 0.50) {
+                const isTvBlue = winHash > 0.90 && style !== 'tower';
                 const roomGrad = eCtx.createLinearGradient(wx, wy, wx, wy + wh);
-                roomGrad.addColorStop(0, '#4a3216');
-                roomGrad.addColorStop(0.45, hash > 0.84 ? '#e8c68e' : '#f6be68');
-                roomGrad.addColorStop(1, '#5c3914');
+                if (isTvBlue) {
+                    roomGrad.addColorStop(0, '#1f3b5c');
+                    roomGrad.addColorStop(0.5, '#72c2f5');
+                    roomGrad.addColorStop(1, '#1a324d');
+                } else {
+                    const warmMid = winHash > 0.78 ? '#fae1b3' : (winHash > 0.65 ? '#f5b864' : '#e69b48');
+                    roomGrad.addColorStop(0, '#442c13');
+                    roomGrad.addColorStop(0.45, warmMid);
+                    roomGrad.addColorStop(1, '#543211');
+                }
                 eCtx.fillStyle = roomGrad;
-                eCtx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
+                eCtx.fillRect(wx + 4, wy + 4, ww - 8, wh - 8);
                 if ((r + col) % 2 === 0) {
-                    const curtW = Math.max(4, ww * 0.16);
-                    eCtx.fillStyle = 'rgba(18, 12, 6, 0.72)';
-                    eCtx.fillRect(wx + 2, wy + 2, curtW, wh - 4);
-                    eCtx.fillRect(wx + ww - 2 - curtW, wy + 2, curtW, wh - 4);
+                    const curtW = Math.max(8, ww * 0.19);
+                    eCtx.fillStyle = 'rgba(15, 10, 5, 0.76)';
+                    eCtx.fillRect(wx + 4, wy + 4, curtW, wh - 8);
+                    eCtx.fillRect(wx + ww - 4 - curtW, wy + 4, curtW, wh - 8);
+                } else if (winHash < 0.66) {
+                    eCtx.fillStyle = 'rgba(12, 9, 6, 0.70)';
+                    eCtx.fillRect(wx + 4, wy + 4, ww - 8, wh * 0.36);
                 }
                 eCtx.fillStyle = '#000000';
-                eCtx.fillRect(wx + ww * 0.5 - 1.5, wy, 3, wh);
-                eCtx.fillRect(wx, wy + wh * 0.45, ww, 3);
+                eCtx.fillRect(wx + ww * 0.5 - 2.5, wy, 5, wh);
+                eCtx.fillRect(wx, wy + wh * 0.34, ww, 4);
+                eCtx.fillRect(wx, wy + wh * 0.68, ww, 3.5);
                 if (cfg.hasBalcony) {
-                    const railTop = wy + wh * 0.64;
-                    eCtx.fillRect(wx - 4, railTop, ww + 8, 3);
-                    for (let rx = wx; rx <= wx + ww; rx += 8) {
-                        eCtx.fillRect(rx, railTop, 2, wy + wh - railTop);
+                    const railTop = wy + wh * 0.66;
+                    eCtx.fillRect(wx - 7, railTop, ww + 14, 5);
+                    for (let rx = wx; rx <= wx + ww; rx += 13) {
+                        eCtx.fillRect(rx, railTop, 2.5, wy + wh - railTop + 2);
                     }
                 }
             }
@@ -565,15 +676,17 @@ function makeBuildingMat(style) {
     const mat = new THREE.MeshStandardMaterial({
         map: makeScaledCanvasTexture(src.colC, true, 1, 1),
         bumpMap: makeScaledCanvasTexture(src.bumpC, false, 1, 1),
-        bumpScale: 0.14,
+        bumpScale: 0.16,
         roughnessMap: makeScaledCanvasTexture(src.roughC, false, 1, 1),
         roughness: 1.0,
         metalness: style === 'tower' ? 0.38 : 0.08,
+        vertexColors: true,
         emissiveMap: makeScaledCanvasTexture(src.emC, true, 1, 1),
         emissive: new THREE.Color('#ffffff'),
         emissiveIntensity: 0.06
     });
     _bldgEmissiveMats.push(mat);
+    _streetWetTintMats.push(mat);
     return mat;
 }
 
@@ -582,11 +695,21 @@ function getMaterialLibrary() {
 
     const roadC = document.createElement('canvas'); roadC.width = 256; roadC.height = 256;
     const rCtx = roadC.getContext('2d');
-    rCtx.fillStyle = '#1b202b'; rCtx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 4200; i++) {
-        rCtx.fillStyle = (i % 3 === 0) ? 'rgba(255,255,255,0.038)' : 'rgba(0,0,0,0.22)';
+    rCtx.fillStyle = '#202530'; rCtx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 5200; i++) {
+        rCtx.fillStyle = (i % 3 === 0) ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.24)';
         rCtx.fillRect((i * 73) % 256, (i * 139) % 256, 2, 2);
     }
+    // Tire-wear tracks & subtle bituminous tar crack repair patina
+    rCtx.fillStyle = 'rgba(10, 12, 18, 0.22)';
+    rCtx.fillRect(48, 0, 22, 256);
+    rCtx.fillRect(88, 0, 22, 256);
+    rCtx.fillRect(146, 0, 22, 256);
+    rCtx.fillRect(186, 0, 22, 256);
+    rCtx.strokeStyle = 'rgba(12, 14, 18, 0.55)';
+    rCtx.lineWidth = 2;
+    rCtx.beginPath(); rCtx.moveTo(64, 18); rCtx.lineTo(79, 86); rCtx.lineTo(72, 168); rCtx.stroke();
+    rCtx.beginPath(); rCtx.moveTo(192, 95); rCtx.lineTo(176, 188); rCtx.stroke();
     // Crisp Nantes granite sidewalk curbs & dark rain gutters flanking both sides of carriageway
     rCtx.fillStyle = '#a4aab6';
     rCtx.fillRect(0, 0, 15, 256);
@@ -599,11 +722,11 @@ function getMaterialLibrary() {
     rCtx.fillStyle = '#10141d';
     rCtx.fillRect(15, 0, 6, 256);
     rCtx.fillRect(235, 0, 6, 256);
-    // White edge lines & dashed center road divider
-    rCtx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+    // Worn white edge lines & weathered dashed center road divider
+    rCtx.fillStyle = 'rgba(226, 232, 240, 0.42)';
     rCtx.fillRect(25, 0, 4, 256);
     rCtx.fillRect(227, 0, 4, 256);
-    rCtx.fillStyle = 'rgba(226, 232, 240, 0.58)';
+    rCtx.fillStyle = 'rgba(226, 232, 240, 0.52)';
     for (let y = 0; y < 256; y += 64) rCtx.fillRect(126, y + 8, 4, 34);
 
     // Historic Nantes granite-cobble roadway (Bouffay / Graslin / Château) with light granite curbs
@@ -656,13 +779,14 @@ function getMaterialLibrary() {
     _waterBumpTex = makeScaledCanvasTexture(waterBumpC, false, 45, 45);
 
     _waterMat = new THREE.MeshStandardMaterial({
-        color: '#0c4f69',
-        emissive: '#072b3a',
-        emissiveIntensity: 0.25,
+        color: '#0e3c50',
+        emissive: '#071c2b',
+        emissiveIntensity: 0.22,
         bumpMap: _waterBumpTex,
-        bumpScale: 0.14,
-        roughness: 0.12,
-        metalness: 0.62,
+        bumpScale: 0.16,
+        roughness: 0.24,
+        metalness: 0.26,
+        vertexColors: true,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1
@@ -672,33 +796,56 @@ function getMaterialLibrary() {
     const pCtx = parkC.getContext('2d');
     const parkB = document.createElement('canvas'); parkB.width = 512; parkB.height = 512;
     const pbCtx = parkB.getContext('2d');
-    pCtx.fillStyle = '#265332'; pCtx.fillRect(0, 0, 512, 512);
-    pbCtx.fillStyle = 'rgb(120,120,120)'; pbCtx.fillRect(0, 0, 512, 512);
-    const grassShades = ['#2e613b', '#1e4629', '#386f44', '#244d2f'];
-    for (let i = 0; i < 3200; i++) {
-        const gx = (i * 97) % 512, gy = (i * 173) % 512;
-        const r = 3 + (i % 7);
-        pCtx.fillStyle = grassShades[i % grassShades.length];
-        pCtx.fillRect(gx, gy, r, r);
-        pbCtx.fillStyle = (i % 2 === 0) ? 'rgb(165,165,165)' : 'rgb(95,95,95)';
-        pbCtx.fillRect(gx, gy, 2, 4);
+    pCtx.fillStyle = '#36653a'; pCtx.fillRect(0, 0, 512, 512);
+    pbCtx.fillStyle = 'rgb(126,126,126)'; pbCtx.fillRect(0, 0, 512, 512);
+    // Soft low-contrast soil & turf patches (no crisp square blocks)
+    for (let i = 0; i < 420; i++) {
+        const hx = Math.abs(Math.sin(i * 19.31 + 0.7) * 43758.5453) % 1;
+        const hy = Math.abs(Math.sin(i * 41.73 + 2.3) * 43758.5453) % 1;
+        const r = 12 + (i % 18);
+        const cx = hx * 512, cy = hy * 512;
+        const g = pCtx.createRadialGradient(cx, cy, 0, cx, cy, r);
+        g.addColorStop(0, i % 2 === 0 ? 'rgba(68,116,66,0.14)' : 'rgba(38,74,42,0.14)');
+        g.addColorStop(1, 'rgba(54,101,58,0)');
+        pCtx.fillStyle = g;
+        pCtx.beginPath(); pCtx.arc(cx, cy, r, 0, Math.PI * 2); pCtx.fill();
+    }
+    // Fine dense grass blades
+    const grassBlades = ['rgba(66,118,64,0.34)', 'rgba(42,84,46,0.32)', 'rgba(84,132,72,0.28)', 'rgba(52,98,56,0.34)'];
+    for (let i = 0; i < 16000; i++) {
+        const hx = Math.abs(Math.sin(i * 12.9898 + 1.23) * 43758.5453) % 1;
+        const hy = Math.abs(Math.sin(i * 78.233 + 4.56) * 43758.5453) % 1;
+        const gx = hx * 512, gy = hy * 512;
+        const tilt = (((i % 7) - 3) * 0.45);
+        pCtx.strokeStyle = grassBlades[i % grassBlades.length];
+        pCtx.lineWidth = 1.1;
+        pCtx.beginPath();
+        pCtx.moveTo(gx, gy);
+        pCtx.lineTo(gx + tilt, gy - (2.4 + (i % 3) * 0.9));
+        pCtx.stroke();
+        if (i % 2 === 0) {
+            pbCtx.fillStyle = (i % 4 === 0) ? 'rgba(155,155,155,0.25)' : 'rgba(100,100,100,0.25)';
+            pbCtx.fillRect(gx, gy, 1.4, 2.6);
+        }
     }
 
-    const slateC = document.createElement('canvas'); slateC.width = 256; slateC.height = 256;
+    const slateC = document.createElement('canvas'); slateC.width = 512; slateC.height = 512;
     const sCtx = slateC.getContext('2d');
-    const slateB = document.createElement('canvas'); slateB.width = 256; slateB.height = 256;
+    const slateB = document.createElement('canvas'); slateB.width = 512; slateB.height = 512;
     const sbCtx = slateB.getContext('2d');
-    sCtx.fillStyle = '#252e3d'; sCtx.fillRect(0, 0, 256, 256);
-    sbCtx.fillStyle = 'rgb(80,80,80)'; sbCtx.fillRect(0, 0, 256, 256);
-    for (let y = 0; y < 256; y += 24) {
-        const off = ((y / 24) % 2) * 16;
-        for (let x = -32; x < 288; x += 32) {
-            const v = (((x * 13 + y * 7) % 15) - 7) * 1.4;
-            const c0 = Math.round(42 + v);
-            sCtx.fillStyle = `rgb(${c0}, ${c0 + 8}, ${c0 + 22})`;
-            sCtx.fillRect(x + off + 1, y + 1, 30, 22);
+    sCtx.fillStyle = '#252f3f'; sCtx.fillRect(0, 0, 512, 512);
+    sbCtx.fillStyle = 'rgb(85,85,85)'; sbCtx.fillRect(0, 0, 512, 512);
+    const slateTones = ['#2b3648', '#242e3d', '#333f52', '#1f2836', '#2e3a4c'];
+    for (let y = 0; y < 512; y += 22) {
+        const off = (Math.floor(y / 22) % 2) * 18;
+        for (let x = -36; x < 548; x += 36) {
+            const idx = Math.abs((x * 13 + y * 7) % slateTones.length);
+            sCtx.fillStyle = slateTones[idx];
+            sCtx.fillRect(x + off + 1, y + 1, 34, 20);
+            sCtx.fillStyle = 'rgba(195, 210, 232, 0.10)';
+            sCtx.fillRect(x + off + 1, y + 19, 34, 1.5);
             sbCtx.fillStyle = 'rgb(185,185,185)';
-            sbCtx.fillRect(x + off + 1, y + 1, 30, 22);
+            sbCtx.fillRect(x + off + 1, y + 1, 34, 20);
         }
     }
 
@@ -718,8 +865,35 @@ function getMaterialLibrary() {
         }
     }
 
+    const zincC = document.createElement('canvas'); zincC.width = 256; zincC.height = 256;
+    const zCtx = zincC.getContext('2d');
+    const zincB = document.createElement('canvas'); zincB.width = 256; zincB.height = 256;
+    const zbCtx = zincB.getContext('2d');
+    zCtx.fillStyle = '#75828e'; zCtx.fillRect(0, 0, 256, 256);
+    zbCtx.fillStyle = 'rgb(120,120,120)'; zbCtx.fillRect(0, 0, 256, 256);
+    for (let x = 0; x < 256; x += 24) {
+        const tint = ((x / 24) % 3 - 1) * 5;
+        zCtx.fillStyle = `rgb(${120 + tint}, ${132 + tint}, ${144 + tint})`;
+        zCtx.fillRect(x + 2, 0, 20, 256);
+        zbCtx.fillStyle = 'rgb(215,215,215)';
+        zbCtx.fillRect(x, 0, 3, 256);
+    }
+
+    const curbC = document.createElement('canvas'); curbC.width = 128; curbC.height = 128;
+    const cuCtx = curbC.getContext('2d');
+    cuCtx.fillStyle = '#9aa1ab'; cuCtx.fillRect(0, 0, 128, 128);
+    for (let y = 0; y < 128; y += 32) {
+        cuCtx.fillStyle = 'rgba(30,36,44,0.32)';
+        cuCtx.fillRect(0, y, 128, 2);
+    }
+    for (let i = 0; i < 650; i++) {
+        cuCtx.fillStyle = (i % 2 === 0) ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+        cuCtx.fillRect((i * 37) % 128, (i * 71) % 128, 2, 2);
+    }
+
     _matLibrary = {
         mat_tuffeau: makeBuildingMat('tuffeau'),
+        mat_feydeau: makeBuildingMat('feydeau'),
         mat_colombage: makeBuildingMat('colombage'),
         mat_haussmann: makeBuildingMat('haussmann'),
         mat_brick: makeBuildingMat('brick'),
@@ -730,21 +904,32 @@ function getMaterialLibrary() {
         mat_roof_slate: new THREE.MeshStandardMaterial({
             map: makeScaledCanvasTexture(slateC, true, 1.5, 1.5),
             bumpMap: makeScaledCanvasTexture(slateB, false, 1.5, 1.5),
-            bumpScale: 0.08,
-            roughness: 0.60,
-            metalness: 0.22
+            bumpScale: 0.09,
+            vertexColors: true,
+            roughness: 0.58,
+            metalness: 0.24
         }),
         mat_roof_tile: new THREE.MeshStandardMaterial({
             map: makeScaledCanvasTexture(tileC, true, 1.5, 1.5),
             bumpMap: makeScaledCanvasTexture(tileB, false, 1.5, 1.5),
-            bumpScale: 0.10,
-            roughness: 0.82,
+            bumpScale: 0.11,
+            vertexColors: true,
+            roughness: 0.80,
             metalness: 0.04
         }),
-        mat_roof_flat: new THREE.MeshStandardMaterial({ color: '#333b48', roughness: 0.88, metalness: 0.12 }),
+        mat_roof_zinc: new THREE.MeshStandardMaterial({
+            map: makeScaledCanvasTexture(zincC, true, 2, 2),
+            bumpMap: makeScaledCanvasTexture(zincB, false, 2, 2),
+            bumpScale: 0.08,
+            vertexColors: true,
+            roughness: 0.44,
+            metalness: 0.56
+        }),
+        mat_roof_flat: new THREE.MeshStandardMaterial({ color: '#333b48', vertexColors: true, roughness: 0.88, metalness: 0.12 }),
         mat_road: new THREE.MeshStandardMaterial({
             map: makeScaledCanvasTexture(roadC, true, 1, 1),
-            roughness: 0.72,
+            vertexColors: true,
+            roughness: 0.76,
             metalness: 0.08,
             polygonOffset: true,
             polygonOffsetFactor: -2,
@@ -753,12 +938,19 @@ function getMaterialLibrary() {
         mat_road_cobble: new THREE.MeshStandardMaterial({
             map: makeScaledCanvasTexture(roadCobbleC, true, 1, 1),
             bumpMap: makeScaledCanvasTexture(roadCobbleB, false, 1, 1),
-            bumpScale: 0.08,
-            roughness: 0.82,
+            bumpScale: 0.09,
+            vertexColors: true,
+            roughness: 0.84,
             metalness: 0.06,
             polygonOffset: true,
             polygonOffsetFactor: -2,
             polygonOffsetUnits: -2
+        }),
+        mat_curb: new THREE.MeshStandardMaterial({
+            map: makeScaledCanvasTexture(curbC, true, 1, 2),
+            vertexColors: true,
+            roughness: 0.84,
+            metalness: 0.04
         }),
         mat_tram_bed: (() => {
             const tbC = document.createElement('canvas'); tbC.width = 256; tbC.height = 256;
@@ -789,6 +981,7 @@ function getMaterialLibrary() {
                 map: makeScaledCanvasTexture(tbC, true, 1, 1),
                 bumpMap: makeScaledCanvasTexture(tbB, false, 1, 1),
                 bumpScale: 0.06,
+                vertexColors: true,
                 roughness: 0.85,
                 metalness: 0.06,
                 polygonOffset: true,
@@ -798,6 +991,7 @@ function getMaterialLibrary() {
         })(),
         mat_tram: new THREE.MeshStandardMaterial({
             color: '#f1f5f9',
+            vertexColors: true,
             roughness: 0.18,
             metalness: 0.94,
             polygonOffset: true,
@@ -806,9 +1000,10 @@ function getMaterialLibrary() {
         }),
         mat_water: _waterMat,
         mat_park: new THREE.MeshStandardMaterial({
-            map: makeScaledCanvasTexture(parkC, true, 0.08, 0.08),
-            bumpMap: makeScaledCanvasTexture(parkB, false, 0.08, 0.08),
-            bumpScale: 0.06,
+            map: makeScaledCanvasTexture(parkC, true, 3.6, 3.6),
+            bumpMap: makeScaledCanvasTexture(parkB, false, 3.6, 3.6),
+            bumpScale: 0.05,
+            vertexColors: true,
             roughness: 0.90,
             metalness: 0.02,
             polygonOffset: true,
@@ -826,8 +1021,8 @@ function getCobblestoneTextures() {
     const ctx = c.getContext('2d');
     const bCtx = b.getContext('2d');
 
-    // Authentic pale Nantes pedestrian granite sidewalk slabs (dalles piétonnes le long des bâtiments)
-    ctx.fillStyle = '#7b828e'; ctx.fillRect(0, 0, S, S);
+    // Authentic fine Nantes pedestrian granite sidewalk slabs (~0.38m real slab scale via 920x920 repeat)
+    ctx.fillStyle = '#757c87'; ctx.fillRect(0, 0, S, S);
     bCtx.fillStyle = 'rgb(95,95,95)'; bCtx.fillRect(0, 0, S, S);
 
     const slabH = 64, slabW = 64;
@@ -835,8 +1030,8 @@ function getCobblestoneTextures() {
     for (let y = 0; y < S; y += slabH) {
         const off = (rN % 2) * (slabW / 2);
         for (let x = -slabW; x < S + slabW; x += slabW) {
-            const v = (((rN * 19 + Math.floor(x / slabW) * 31) % 17) - 8) * 1.4;
-            const g = Math.max(138, Math.min(182, Math.round(162 + v)));
+            const v = (((rN * 19 + Math.floor(x / slabW) * 31) % 19) - 9) * 1.6;
+            const g = Math.max(134, Math.min(184, Math.round(160 + v)));
             ctx.fillStyle = `rgb(${g}, ${g - 1}, ${g - 4})`;
             ctx.fillRect(x + off + 2, y + 2, slabW - 4, slabH - 4);
             bCtx.fillStyle = 'rgb(205,205,205)';
@@ -844,9 +1039,13 @@ function getCobblestoneTextures() {
         }
         rN++;
     }
+    for (let i = 0; i < 900; i++) {
+        ctx.fillStyle = (i % 3 === 0) ? 'rgba(255,255,255,0.04)' : 'rgba(24,28,36,0.06)';
+        ctx.fillRect((i * 97) % S, (i * 151) % S, 6, 4);
+    }
     return {
-        map: makeScaledCanvasTexture(c, true, 240, 240),
-        bumpMap: makeScaledCanvasTexture(b, false, 240, 240)
+        map: makeScaledCanvasTexture(c, true, 920, 920),
+        bumpMap: makeScaledCanvasTexture(b, false, 920, 920)
     };
 }
 
@@ -860,8 +1059,10 @@ function getBarkTextures() {
     ctx.fillStyle = '#4f4338'; ctx.fillRect(0, 0, W, H);
     bCtx.fillStyle = 'rgb(140,140,140)'; bCtx.fillRect(0, 0, W, H);
 
-    for (let i = 0; i < 420; i++) {
-        const x = (i * 59) % W, y = (i * 83) % H, w = 4 + (i % 9), h = 28 + (i % 46);
+    for (let i = 0; i < 520; i++) {
+        const hx = Math.abs(Math.sin(i * 12.9898 + 0.7) * 43758.5453) % 1;
+        const hy = Math.abs(Math.sin(i * 78.233 + 1.9) * 43758.5453) % 1;
+        const x = hx * W, y = hy * H, w = 3 + (i % 7), h = 24 + (i % 44);
         const dark = (i % 3 === 0);
         ctx.fillStyle = dark ? '#342b23' : ((i % 5 === 0) ? '#685b4c' : '#584b3e');
         ctx.fillRect(x, y, w, h);
@@ -869,10 +1070,46 @@ function getBarkTextures() {
         bCtx.fillRect(x, y, w, h);
     }
     _barkPair = {
-        map: makeScaledCanvasTexture(c, true, 1, 2),
-        bumpMap: makeScaledCanvasTexture(b, false, 1, 2)
+        map: makeScaledCanvasTexture(c, true, 1, 3),
+        bumpMap: makeScaledCanvasTexture(b, false, 1, 3)
     };
     return _barkPair;
+}
+
+function getPlaneBarkTextures() {
+    if (_planeBarkPair) return _planeBarkPair;
+    const W = 256, H = 512;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const b = document.createElement('canvas'); b.width = W; b.height = H;
+    const ctx = c.getContext('2d');
+    const bCtx = b.getContext('2d');
+    // Authentic Nantes Platanus mottled exfoliating bark (soft subtle taupe/olive/cream flakes, no camouflage contrast)
+    ctx.fillStyle = '#7e7769'; ctx.fillRect(0, 0, W, H);
+    bCtx.fillStyle = 'rgb(142,142,142)'; bCtx.fillRect(0, 0, W, H);
+    const plates = ['#968f7f', '#898172', '#706a5c', '#a29b8a', '#7c7666'];
+    for (let i = 0; i < 420; i++) {
+        const hx = Math.abs(Math.sin(i * 19.31 + 2.1) * 43758.5453) % 1;
+        const hy = Math.abs(Math.sin(i * 43.17 + 0.5) * 43758.5453) % 1;
+        const rx = 4 + (i % 10), ry = 10 + (i % 20);
+        ctx.fillStyle = plates[i % plates.length];
+        ctx.beginPath();
+        ctx.ellipse(hx * W, hy * H, rx, ry, (i % 5) * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+        bCtx.fillStyle = (i % 3 === 0) ? 'rgb(112,112,112)' : 'rgb(168,168,168)';
+        bCtx.beginPath();
+        bCtx.ellipse(hx * W, hy * H, rx, ry, 0, 0, Math.PI * 2);
+        bCtx.fill();
+    }
+    ctx.strokeStyle = 'rgba(48, 42, 34, 0.18)';
+    ctx.lineWidth = 1.5;
+    for (let x = 8; x < W; x += 14) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + ((x % 28) ? 3 : -3), H); ctx.stroke();
+    }
+    _planeBarkPair = {
+        map: makeScaledCanvasTexture(c, true, 1, 3),
+        bumpMap: makeScaledCanvasTexture(b, false, 1, 3)
+    };
+    return _planeBarkPair;
 }
 
 function createFoliageCardTexture() {
@@ -883,11 +1120,12 @@ function createFoliageCardTexture() {
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, S, S);
 
-    ctx.strokeStyle = '#3c3024';
+    ctx.strokeStyle = '#3b2e22';
     ctx.lineCap = 'round';
     [
-        [256, 420, 256, 130, 7], [256, 330, 135, 195, 5], [256, 315, 385, 185, 5],
-        [256, 235, 165, 120, 4], [256, 225, 345, 125, 4], [256, 365, 110, 290, 4], [256, 360, 405, 285, 4]
+        [256, 468, 256, 90, 6], [256, 370, 125, 200, 4.5], [256, 355, 390, 195, 4.5],
+        [256, 260, 145, 115, 3.5], [256, 250, 365, 118, 3.5], [256, 400, 95, 310, 3.5],
+        [256, 395, 415, 305, 3.5], [175, 250, 82, 165, 2.5], [335, 245, 430, 160, 2.5]
     ].forEach(([x0, y0, x1, y1, lw]) => {
         ctx.lineWidth = lw;
         ctx.beginPath();
@@ -896,28 +1134,31 @@ function createFoliageCardTexture() {
         ctx.stroke();
     });
 
-    const shades = ['#253e1e', '#2f4c24', '#395a2b', '#436932', '#4f753a', '#598241', '#658c47', '#71964f'];
-    for (let i = 0; i < 110; i++) {
+    // Lobed, irregular silhouette (580 leaves) — no circular perimeter
+    const shades = ['#1a3015', '#24401d', '#2e4e24', '#395d2c', '#456d34', '#547d3f', '#658f49', '#779e55'];
+    const totalLeaves = 580;
+    for (let i = 0; i < totalLeaves; i++) {
         const ang = i * 2.39996;
-        const rad = 28 + Math.sqrt(i / 110) * 172;
-        const lx = 256 + Math.cos(ang) * rad;
-        const ly = 250 + Math.sin(ang) * rad * 0.88;
-        const lLen = 26 + (i % 5) * 5.5;
-        const lWid = lLen * 0.48;
+        const t = i / totalLeaves;
+        const lobeMod = 0.72 + 0.34 * Math.sin(ang * 5.0 + 0.6) + 0.16 * Math.cos(ang * 3.0 - 0.8);
+        const rad = (14 + Math.sqrt(t) * 172) * lobeMod;
+        const jitter = ((Math.sin(i * 17.3) * 0.5 + 0.5) - 0.5) * 34;
+        const lx = 256 + Math.cos(ang) * (rad + jitter);
+        const ly = 248 + Math.sin(ang) * (rad + jitter) * 0.88;
+        if (lx < 16 || lx > 496 || ly < 16 || ly > 496) continue;
+        const lLen = 15 + (i % 5) * 3.4;
+        const lWid = lLen * 0.54;
         ctx.save();
         ctx.translate(lx, ly);
-        ctx.rotate(ang + ((i % 7) - 3) * 0.28);
-        const shadeIdx = Math.min(shades.length - 1, Math.floor(((rad / 200) * 0.65 + (1 - ly / 512) * 0.35) * shades.length));
+        ctx.rotate(ang + ((i % 9) - 4) * 0.36);
+        const shadeIdx = Math.min(shades.length - 1, Math.floor((t * 0.55 + (1 - ly / 512) * 0.45) * shades.length));
         ctx.fillStyle = shades[Math.max(0, shadeIdx)];
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.bezierCurveTo(lWid, lLen * 0.3, lWid * 0.7, lLen * 0.82, 0, lLen);
-        ctx.bezierCurveTo(-lWid * 0.7, lLen * 0.82, -lWid, lLen * 0.3, 0, 0);
+        ctx.bezierCurveTo(lWid, lLen * 0.32, lWid * 0.72, lLen * 0.82, 0, lLen);
+        ctx.bezierCurveTo(-lWid * 0.72, lLen * 0.82, -lWid, lLen * 0.32, 0, 0);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = 'rgba(180, 212, 130, 0.28)';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.moveTo(0, 3); ctx.lineTo(0, lLen * 0.82); ctx.stroke();
         ctx.restore();
     }
 
@@ -925,6 +1166,147 @@ function createFoliageCardTexture() {
     tex.anisotropy = 4;
     if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
     _foliageCardTex = tex;
+    return tex;
+}
+
+function createMagnoliaCardTexture() {
+    if (_magnoliaCardTex) return _magnoliaCardTex;
+    const S = 512;
+    const c = document.createElement('canvas');
+    c.width = S; c.height = S;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, S, S);
+    const leafShades = ['#1a3822', '#22472b', '#2c5636', '#386641', '#46784e'];
+    for (let i = 0; i < 460; i++) {
+        const ang = i * 2.39996;
+        const t = i / 460;
+        const lobeMod = 0.74 + 0.30 * Math.sin(ang * 4.0 + 1.1) + 0.14 * Math.cos(ang * 3.0);
+        const rad = (16 + Math.sqrt(t) * 168) * lobeMod;
+        const lx = 256 + Math.cos(ang) * rad;
+        const ly = 252 + Math.sin(ang) * rad * 0.88;
+        if (lx < 16 || lx > 496 || ly < 16 || ly > 496) continue;
+        const lLen = 17 + (i % 4) * 3.8;
+        const lWid = lLen * 0.50;
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(ang + ((i % 7) - 3) * 0.32);
+        ctx.fillStyle = leafShades[Math.min(leafShades.length - 1, Math.floor((t * 0.6 + (1 - ly / 512) * 0.4) * leafShades.length))];
+        ctx.beginPath();
+        ctx.ellipse(0, lLen * 0.5, lWid * 0.55, lLen * 0.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+    for (let i = 0; i < 24; i++) {
+        const ang = i * 2.39996 + 0.5;
+        const rad = 40 + (i / 24) * 135;
+        const bx = 256 + Math.cos(ang) * rad;
+        const by = 240 + Math.sin(ang) * rad * 0.85;
+        ctx.fillStyle = (i % 3 === 0) ? '#f7dce7' : '#fff8f2';
+        for (let p = 0; p < 5; p++) {
+            const pa = (p / 5) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.ellipse(bx + Math.cos(pa) * 5, by + Math.sin(pa) * 5, 6.5, 3.8, pa, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.fillStyle = '#fde68a';
+        ctx.beginPath();
+        ctx.arc(bx, by, 3, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 4;
+    if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+    _magnoliaCardTex = tex;
+    return tex;
+}
+
+function buildCrossedFoliageGeo(size) {
+    // Merge 3 non-coplanar quads (0 deg, 90 deg, +35 deg tilted canopy plane) so foliage never looks like a flat disc
+    const base = new THREE.PlaneGeometry(size, size);
+    const rotMats = [
+        new THREE.Matrix4().makeRotationY(0),
+        new THREE.Matrix4().makeRotationY(Math.PI * 0.5),
+        new THREE.Matrix4().multiplyMatrices(new THREE.Matrix4().makeRotationY(Math.PI * 0.25), new THREE.Matrix4().makeRotationX(0.62))
+    ];
+    const posArr = [], normArr = [], uvArr = [], idxArr = [];
+    let vOff = 0;
+    const p = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
+    for (const m of rotMats) {
+        nm.getNormalMatrix(m);
+        const pAttr = base.attributes.position, nAttr = base.attributes.normal, uAttr = base.attributes.uv;
+        for (let i = 0; i < pAttr.count; i++) {
+            p.fromBufferAttribute(pAttr, i).applyMatrix4(m);
+            n.fromBufferAttribute(nAttr, i).applyMatrix3(nm).normalize();
+            posArr.push(p.x, p.y, p.z);
+            normArr.push(n.x, n.y, n.z);
+            uvArr.push(uAttr.getX(i), uAttr.getY(i));
+        }
+        const iAttr = base.index;
+        for (let i = 0; i < iAttr.count; i++) idxArr.push(iAttr.getX(i) + vOff);
+        vOff += pAttr.count;
+    }
+    base.dispose();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(normArr, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+    g.setIndex(idxArr);
+    return g;
+}
+
+function createTreeGrateTexture() {
+    const S = 256;
+    const c = document.createElement('canvas'); c.width = S; c.height = S;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#2b241d'; ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = '#1e242c';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, S - 10, S - 10);
+    for (let r = 36; r <= 116; r += 26) {
+        ctx.lineWidth = 7;
+        ctx.beginPath(); ctx.arc(128, 128, r, 0, Math.PI * 2); ctx.stroke();
+    }
+    for (let a = 0; a < 12; a++) {
+        const ang = (a / 12) * Math.PI * 2;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(128 + Math.cos(ang) * 32, 128 + Math.sin(ang) * 32);
+        ctx.lineTo(128 + Math.cos(ang) * 124, 128 + Math.sin(ang) * 124);
+        ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+}
+
+function createMorrisPosterTexture() {
+    if (_morrisPosterTex) return _morrisPosterTex;
+    const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fef3c7'; ctx.fillRect(0, 0, 512, 512);
+    const posters = [
+        { bg: '#991b1b', ac: '#fde047', t1: 'OPÉRA', t2: 'BASSLIN' },
+        { bg: '#1e3a8a', ac: '#38bdf8', t1: 'LE LIEU', t2: 'SONIQUE' },
+        { bg: '#065f46', ac: '#a7f3d0', t1: 'BOUNCE CITY', t2: 'OPEN WORLD' },
+        { bg: '#6d28d9', ac: '#f472b6', t1: 'STÉRÉONOX', t2: 'BOUNCE LIVE' }
+    ];
+    posters.forEach((p, idx) => {
+        const px = idx * 128;
+        ctx.fillStyle = '#064e3b'; ctx.fillRect(px, 0, 128, 512);
+        ctx.fillStyle = p.bg; ctx.fillRect(px + 8, 18, 112, 476);
+        ctx.fillStyle = p.ac; ctx.fillRect(px + 18, 54, 92, 160);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 17px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(p.t1, px + 64, 280);
+        ctx.font = '900 18px sans-serif';
+        ctx.fillText(p.t2, px + 64, 315);
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.fillRect(px + 24, 355, 80, 5);
+        ctx.fillRect(px + 28, 372, 72, 4);
+    });
+    const tex = new THREE.CanvasTexture(c);
+    if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+    _morrisPosterTex = tex;
     return tex;
 }
 
@@ -953,8 +1335,8 @@ export function refreshCityDynamicSigns() {
     const st = (typeof globalThis.state === 'object' && globalThis.state) ? globalThis.state : {};
     const labelName = (st.labelName && String(st.labelName).trim()) ? st.labelName : '42E RECORDS';
     const rivalName = (st.rivalState && st.rivalState.name) ? st.rivalState.name : 'KROWN // 808';
-    paintDynamicBillboard(_labelSignCanvas, _labelSignTex, 'LABEL HQ · TOUR BRETAGNE', labelName, '#fbbf24');
-    paintDynamicBillboard(_rivalSignCanvas, _rivalSignTex, 'CLASH RIVAL · QUAI DE LA FOSSE', rivalName, '#fb7185');
+    paintDynamicBillboard(_labelSignCanvas, _labelSignTex, 'LABEL HQ · TOUR 44', labelName, '#fbbf24');
+    paintDynamicBillboard(_rivalSignCanvas, _rivalSignTex, 'QG RIVAL · QUAI DE LA BASSE', rivalName, '#fb7185');
     if (typeof window._refreshCityBillboards === 'function') {
         window._refreshCityBillboards();
     }
@@ -977,8 +1359,8 @@ function buildMntTerrainMesh(root) {
         const vz = pos.getZ(i);
         const ix = Math.max(0, Math.min(n - 1, Math.round((vx + 1400) / 50)));
         const iz = Math.max(0, Math.min(n - 1, Math.round((vz + 1400) / 50)));
-        let h = (heightsDm[iz * n + ix] * 0.1) - 0.08;
-        const nearWater = isRawWaterBit(vx, vz) || (h < 0.25 && (
+        let h = (heightsDm[iz * n + ix] * 0.1) - 0.24;
+        const nearWater = isRawWaterBit(vx, vz) || (h < 0.15 && (
             isRawWaterBit(vx + 10, vz) || isRawWaterBit(vx - 10, vz) ||
             isRawWaterBit(vx, vz + 10) || isRawWaterBit(vx, vz - 10)
         ));
@@ -994,17 +1376,16 @@ function buildMntTerrainMesh(root) {
     geo.computeVertexNormals();
 
     const cobble = getCobblestoneTextures();
-    const terrainMesh = new THREE.Mesh(
-        geo,
-        new THREE.MeshStandardMaterial({
-            map: cobble.map,
-            bumpMap: cobble.bumpMap,
-            bumpScale: 0.08,
-            vertexColors: true,
-            roughness: 0.90,
-            metalness: 0.05
-        })
-    );
+    _terrainMat = new THREE.MeshStandardMaterial({
+        map: cobble.map,
+        bumpMap: cobble.bumpMap,
+        bumpScale: 0.08,
+        vertexColors: true,
+        roughness: 0.90,
+        metalness: 0.05
+    });
+    setupMaterialForCsm(_terrainMat);
+    const terrainMesh = new THREE.Mesh(geo, _terrainMat);
     terrainMesh.receiveShadow = true;
     root.add(terrainMesh);
 
@@ -1013,7 +1394,7 @@ function buildMntTerrainMesh(root) {
     skirtGeo.rotateX(-Math.PI / 2);
     const horizonSkirt = new THREE.Mesh(
         skirtGeo,
-        new THREE.MeshStandardMaterial({ color: '#1b2432', roughness: 0.96, metalness: 0.02 })
+        new THREE.MeshStandardMaterial({ color: '#161e2b', roughness: 0.96, metalness: 0.02 })
     );
     horizonSkirt.position.y = -0.35;
     root.add(horizonSkirt);
@@ -1050,31 +1431,153 @@ function buildOsmPropsInstances(root) {
         benches = [],
         bicloo = [],
         morris = [],
+        streetSigns = [],
+        crosswalks = [],
+        bollards = [],
+        trashBins = [],
+        trafficLights = [],
+        manholes = [],
+        puddles = [],
         plazas = []
     } = _manifest.props;
 
     const dummy = new THREE.Object3D();
     const darkIronMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.78, roughness: 0.35 });
     const woodMat = new THREE.MeshStandardMaterial({ color: '#855836', roughness: 0.75 });
+    setupMaterialForCsm(darkIronMat);
+    setupMaterialForCsm(woodMat);
 
-    // 1. Real Nantes Metropole Trees -> Botanical Leaf-Card InstancedMesh (across EVERY tile)
-    if (trees.length > 0) {
-        const barkPair = getBarkTextures();
+    // 1. Enrich urban tree alignments (Cours 50-Otages, Feydeau, Quai de la Fosse, Commerce, Chateau, Jardin des Plantes)
+    const rawTrees = Array.isArray(trees) ? trees.map(t => [...t]) : [];
+    const tileCollidersAll = [];
+    if (Array.isArray(_manifest.tiles)) {
+        for (const tm of _manifest.tiles) {
+            if (Array.isArray(tm.colliders)) {
+                for (let ci = 0; ci < tm.colliders.length; ci++) tileCollidersAll.push(tm.colliders[ci]);
+            }
+        }
+    }
+    const occupiedTreeCells = new Map();
+    const regTreeCell = (tx, tz) => {
+        const k = `${Math.floor(tx / 8)},${Math.floor(tz / 8)}`;
+        if (!occupiedTreeCells.has(k)) occupiedTreeCells.set(k, []);
+        occupiedTreeCells.get(k).push([tx, tz]);
+    };
+    rawTrees.forEach(t => regTreeCell(t[0], t[1]));
+    const isClearStaticTree = (tx, tz) => {
+        if (Math.abs(tx) > 1340 || Math.abs(tz) > 1340) return false;
+        if (isPointInWater(tx, tz) || sampleNantesMnt(tx, tz) < 0.25) return false;
+        for (let ci = 0; ci < tileCollidersAll.length; ci++) {
+            const c = tileCollidersAll[ci];
+            if (tx >= c.minX - 3.6 && tx <= c.maxX + 3.6 && tz >= c.minZ - 3.6 && tz <= c.maxZ + 3.6) return false;
+        }
+        const gx = Math.floor(tx / 8), gz = Math.floor(tz / 8);
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dz = -1; dz <= 1; dz++) {
+                const arr = occupiedTreeCells.get(`${gx + dx},${gz + dz}`);
+                if (!arr) continue;
+                for (let k = 0; k < arr.length; k++) {
+                    if (Math.hypot(arr[k][0] - tx, arr[k][1] - tz) < 7.5) return false;
+                }
+            }
+        }
+        return true;
+    };
+    const pushExtraTrees = (pts, spIdx, hScale) => {
+        for (const [tx, tz] of pts) {
+            if (rawTrees.length >= 2450) break;
+            if (isClearStaticTree(tx, tz)) {
+                rawTrees.push([tx, tz, spIdx, hScale]);
+                regTreeCell(tx, tz);
+            }
+        }
+    };
+    // Cours des 50-Otages & Tour Bretagne boulevards (Platanus / Tilia)
+    const c50 = [];
+    for (let z = -560; z <= -340; z += 18) {
+        c50.push([78, z], [108, z]);
+    }
+    pushExtraTrees(c50, 0, 1.15);
+    // Square Feydeau & Cours Franklin Roosevelt (Magnolia & Tilia)
+    const feyTrees = [];
+    for (let x = 135; x <= 305; x += 18) {
+        feyTrees.push([x, 14], [x, 48]);
+    }
+    pushExtraTrees(feyTrees, 2, 0.92);
+    // Quai de la Fosse alignment (Platanus)
+    const qfTrees = [];
+    for (let x = -540; x <= -240; x += 20) qfTrees.push([x, 282]);
+    pushExtraTrees(qfTrees, 0, 1.18);
+    // Esplanade Chateau / Miroir d'Eau / Place du Commerce perimeter / Bouffay edge
+    const plazaPerimeter = [];
+    for (let z = -390; z <= -305; z += 18) plazaPerimeter.push([524, z], [592, z]);
+    for (let z = -88; z <= -24; z += 16) plazaPerimeter.push([-38, z], [12, z]);
+    plazaPerimeter.push([316, -196], [316, -216], [356, -196], [356, -216]);
+    pushExtraTrees(plazaPerimeter, 1, 1.05);
+    // Jardin des Plantes lush groves (Magnolia + Oaks + Planes)
+    const jdpPts = [];
+    for (let x = 1105; x <= 1255; x += 16) {
+        for (let z = -755; z <= -625; z += 16) {
+            if (Math.hypot(x - 1165, z + 690) < 16) continue; // Keep central pond open
+            jdpPts.push([x + ((z % 7) - 3), z + ((x % 7) - 3)]);
+        }
+    }
+    pushExtraTrees(jdpPts, 2, 1.12);
+
+    // 1b. Realistic Proportional Nantes Trees (10-18m Architectural Scale + 5 Limbs + Stratified Foliage)
+    if (rawTrees.length > 0) {
+        const barkPair = getPlaneBarkTextures();
         const barkMat = new THREE.MeshStandardMaterial({
             map: barkPair.map,
             bumpMap: barkPair.bumpMap,
-            bumpScale: 0.12,
-            roughness: 0.94,
+            bumpScale: 0.14,
+            roughness: 0.92,
             metalness: 0.0
         });
-        const grateInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.7, 0.05, 1.7), darkIronMat, trees.length);
-        const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.27, 3.0, 7), barkMat, trees.length);
+        setupMaterialForCsm(barkMat);
+        const grateMat = new THREE.MeshStandardMaterial({
+            map: createTreeGrateTexture(),
+            roughness: 0.72,
+            metalness: 0.45
+        });
+        setupMaterialForCsm(grateMat);
+        const grateInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.75, 0.24, 1.75), grateMat, rawTrees.length);
+        const trunkGeo = new THREE.CylinderGeometry(0.18, 0.36, 5.4, 8);
+        trunkGeo.translate(0, 2.7, 0);
+        const trunkInst = new THREE.InstancedMesh(trunkGeo, barkMat, rawTrees.length);
 
-        const limbGeo = new THREE.CylinderGeometry(0.05, 0.12, 1.95, 5);
-        limbGeo.translate(0, 0.98, 0);
-        const limbInst = new THREE.InstancedMesh(limbGeo, barkMat, trees.length * 4);
+        const limbGeo = new THREE.CylinderGeometry(0.06, 0.16, 3.2, 6);
+        limbGeo.translate(0, 1.6, 0);
+        const limbInst = new THREE.InstancedMesh(limbGeo, barkMat, rawTrees.length * 5);
 
-        const cardsPerTree = 12;
+        const regularTrees = [];
+        const magnoliaTrees = [];
+        rawTrees.forEach((tr, i) => {
+            if (Number(tr[2]) === 2) magnoliaTrees.push({ tr, i });
+            else regularTrees.push({ tr, i });
+        });
+
+        const makeLeafShaderHook = (mat) => {
+            mat.onBeforeCompile = (shader) => {
+                shader.uniforms.uTime = _foliageUniforms.uTime;
+                shader.uniforms.uWindStrength = _foliageUniforms.uWindStrength;
+                shader.vertexShader = 'uniform float uTime;\nuniform float uWindStrength;\n' + shader.vertexShader;
+                shader.vertexShader = shader.vertexShader.replace(
+                    '#include <begin_vertex>',
+                    `#include <begin_vertex>
+                    vec3 instOrigin = vec3(0.0);
+                    #ifdef USE_INSTANCING
+                        instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+                    #endif
+                    float swayPhase = instOrigin.x * 0.27 + instOrigin.z * 0.31 + uTime * 1.65;
+                    float swayAmt = (0.05 + max(0.0, uv.y - 0.15) * 0.11) * uWindStrength;
+                    transformed.x += sin(swayPhase) * swayAmt;
+                    transformed.z += cos(swayPhase * 0.83) * swayAmt * 0.65;`
+                );
+            };
+            setupMaterialForCsm(mat);
+        };
+
         const leafMat = new THREE.MeshStandardMaterial({
             map: createFoliageCardTexture(),
             alphaTest: 0.42,
@@ -1083,74 +1586,175 @@ function buildOsmPropsInstances(root) {
             metalness: 0.0,
             color: '#ffffff'
         });
-        const leafInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.9, 1.9), leafMat, trees.length * cardsPerTree);
+        makeLeafShaderHook(leafMat);
+
+        const magLeafMat = new THREE.MeshStandardMaterial({
+            map: createMagnoliaCardTexture(),
+            alphaTest: 0.42,
+            side: THREE.DoubleSide,
+            roughness: 0.72,
+            metalness: 0.02,
+            color: '#ffffff'
+        });
+        makeLeafShaderHook(magLeafMat);
+
+        const cardsPerTree = 10;
+        const leafInst = regularTrees.length > 0
+            ? new THREE.InstancedMesh(buildCrossedFoliageGeo(3.6), leafMat, regularTrees.length * cardsPerTree)
+            : null;
+        const magInst = magnoliaTrees.length > 0
+            ? new THREE.InstancedMesh(buildCrossedFoliageGeo(3.0), magLeafMat, magnoliaTrees.length * cardsPerTree)
+            : null;
+
         const limbDummy = new THREE.Object3D(); limbDummy.rotation.order = 'YXZ';
         const cardDummy = new THREE.Object3D(); cardDummy.rotation.order = 'YXZ';
-        const innerShade = new THREE.Color('#7f8f77');
-        const midShade = new THREE.Color('#c2cfb8');
-        const sunShade = new THREE.Color('#f4f9ee');
+        const speciesPalettes = [
+            // 0: Platanus (12-18m plane tree: shaded core -> olive-sage -> warm sun top)
+            [new THREE.Color('#394f2d'), new THREE.Color('#6a8b4d'), new THREE.Color('#9ec274')],
+            // 1: Tilia (10-15m lush lime-green)
+            [new THREE.Color('#365728'), new THREE.Color('#689b44'), new THREE.Color('#9ecc68')],
+            // 2: Magnolia (7-11m deep glossy foliage preserving white blossom colors)
+            [new THREE.Color('#738275'), new THREE.Color('#b8c4b8'), new THREE.Color('#ffffff')],
+            // 3: Quercus (12-17m Atlantic forest oak)
+            [new THREE.Color('#2b4527'), new THREE.Color('#4f733f'), new THREE.Color('#789d5b')]
+        ];
 
-        trees.forEach(([tx, tz], i) => {
-            const gy = sampleNantesMnt(tx, tz) + 0.05;
-            const sc = 0.88 + ((i * 37) % 10) * 0.025;
+        let regCursor = 0;
+        let magCursor = 0;
+        rawTrees.forEach((tr, i) => {
+            const tx = tr[0], tz = tr[1];
+            const spIdx = Math.max(0, Math.min(3, Number(tr[2]) || 0));
+            const hSc = Number(tr[3]) || 1.0;
+            const gy = sampleNantesMnt(tx, tz) - 0.15;
+            const speciesHeightBias = spIdx === 0 ? 1.24 : (spIdx === 3 ? 1.16 : (spIdx === 1 ? 1.05 : 0.84));
+            const sc = (0.90 + ((i * 37) % 10) * 0.022) * hSc * speciesHeightBias;
             const yaw = i * 1.15;
+            const crownSpread = spIdx === 0 ? 1.22 : (spIdx === 2 ? 0.94 : 1.06);
+            const pal = speciesPalettes[spIdx];
 
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(1, 1, 1);
-            dummy.position.set(tx, gy + 0.02, tz); dummy.updateMatrix(); grateInst.setMatrixAt(i, dummy.matrix);
+            // Omit iron tree grates inside grassy parks; ground grates deeply (-0.23m) so none ever float on slopes
+            const inParkLawn = (tx > 940 && tz < -500) || (tx >= 120 && tx <= 320 && tz >= 5 && tz <= 65) || (tz > 580 && tx < -440);
+            dummy.rotation.set(0, yaw, 0);
+            dummy.scale.set(inParkLawn ? 0.001 : 1, inParkLawn ? 0.001 : 1, inParkLawn ? 0.001 : 1);
+            dummy.position.set(tx, sampleNantesMnt(tx, tz) - 0.11, tz);
+            dummy.updateMatrix();
+            grateInst.setMatrixAt(i, dummy.matrix);
 
-            dummy.position.set(tx, gy + 1.5 * sc, tz);
+            // Trunk embedded deep (-0.30m) so slopes never leave floating roots
+            dummy.position.set(tx, gy - 0.25, tz);
             dummy.rotation.set(0, yaw, 0);
             dummy.scale.set(sc, sc, sc);
             dummy.updateMatrix();
             trunkInst.setMatrixAt(i, dummy.matrix);
 
-            for (let b = 0; b < 4; b++) {
-                limbDummy.position.set(tx, gy + 2.35 * sc, tz);
-                limbDummy.rotation.set(0.64 + (b % 2) * 0.12, yaw + b * Math.PI * 0.5, 0);
+            for (let b = 0; b < 5; b++) {
+                limbDummy.position.set(tx, gy + 4.0 * sc, tz);
+                limbDummy.rotation.set(0.56 + (b % 2) * 0.16, yaw + b * (Math.PI * 2 / 5), 0);
                 limbDummy.scale.set(sc, sc, sc);
                 limbDummy.updateMatrix();
-                limbInst.setMatrixAt(i * 4 + b, limbDummy.matrix);
+                limbInst.setMatrixAt(i * 5 + b, limbDummy.matrix);
             }
 
+            const targetInst = (spIdx === 2) ? magInst : leafInst;
+            const baseIdx = (spIdx === 2) ? (magCursor++ * cardsPerTree) : (regCursor++ * cardsPerTree);
             for (let cIdx = 0; cIdx < cardsPerTree; cIdx++) {
-                const isInner = cIdx < 4;
+                const isInner = cIdx < 3;
                 const ang = yaw + cIdx * 2.39996;
                 const layerT = cIdx / (cardsPerTree - 1);
-                const r = (isInner ? 0.42 : (0.75 + (cIdx % 4) * 0.28)) * sc;
-                const hOff = (3.1 + layerT * 2.3) * sc;
+                const r = (isInner ? 0.55 : (1.15 + (cIdx % 3) * 0.55)) * sc * crownSpread;
+                const hOff = (5.0 + layerT * 4.5) * sc;
                 cardDummy.position.set(tx + Math.cos(ang) * r, gy + hOff, tz + Math.sin(ang) * r);
-                cardDummy.rotation.set(0.45 + ((cIdx * 17) % 8) * 0.09, ang + (cIdx % 2 ? 0 : Math.PI * 0.48), ((cIdx * 19) % 7) * 0.12 - 0.35);
-                const cs = (0.85 + ((cIdx + i) % 4) * 0.15) * sc;
+                cardDummy.rotation.set(((cIdx % 3) - 1) * 0.22, ang, ((cIdx % 5) - 2) * 0.12);
+                const cs = (0.90 + ((cIdx + i) % 4) * 0.12) * sc;
                 cardDummy.scale.set(cs, cs, cs);
                 cardDummy.updateMatrix();
-                const outIdx = i * cardsPerTree + cIdx;
-                leafInst.setMatrixAt(outIdx, cardDummy.matrix);
-                leafInst.setColorAt(outIdx, isInner ? innerShade : (layerT > 0.6 ? sunShade : midShade));
+                const outIdx = baseIdx + cIdx;
+                targetInst.setMatrixAt(outIdx, cardDummy.matrix);
+                targetInst.setColorAt(outIdx, isInner ? pal[0] : (layerT > 0.62 ? pal[2] : pal[1]));
             }
         });
-        [grateInst, trunkInst, limbInst, leafInst].forEach(inst => {
+        [grateInst, trunkInst, limbInst, leafInst, magInst].forEach(inst => {
+            if (!inst) return;
+            inst.castShadow = inst !== grateInst;
+            inst.receiveShadow = true;
             inst.instanceMatrix.needsUpdate = true;
             if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
             root.add(inst);
         });
     }
 
-    // 2. Real Nantes Streetlamps with Gooseneck Arms, Additive Light Cones & Warm Ground Halos
+    // 2. Authentic Dual-Style Nantes Streetlamps (Heritage Lanterns in Historic Center vs Sleek Masts on Boulevards)
     if (lamps.length > 0) {
-        const poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.08, 0.13, 5.4, 6), darkIronMat, lamps.length);
-        const armInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.11, 0.11, 1.3), darkIronMat, lamps.length);
-        const bulbInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.44, 0.12, 0.56), new THREE.MeshBasicMaterial({ color: '#fef08a' }), lamps.length);
+        const historicLamps = [];
+        const modernLamps = [];
+        lamps.forEach((pt, i) => {
+            if (pt[0] >= -460 && pt[0] <= 680 && pt[1] >= -660 && pt[1] <= 140) historicLamps.push({ pt, i });
+            else modernLamps.push({ pt, i });
+        });
+        const bulbColorMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
+        const glassLanternMat = new THREE.MeshBasicMaterial({ color: '#fde68a' });
+        const modernGreyMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.72, roughness: 0.34 });
+        setupMaterialForCsm(modernGreyMat);
+
+        if (historicLamps.length > 0) {
+            const hBase = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.22, 0.9, 8), darkIronMat, historicLamps.length);
+            const hShaft = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.11, 4.3, 8), darkIronMat, historicLamps.length);
+            const hArm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.08, 0.85), darkIronMat, historicLamps.length);
+            const hGlass = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.16, 0.52, 6), glassLanternMat, historicLamps.length);
+            const hCap = new THREE.InstancedMesh(new THREE.ConeGeometry(0.28, 0.26, 6), darkIronMat, historicLamps.length);
+            historicLamps.forEach(({ pt: [lx, lz], i }, idx) => {
+                const gy = sampleNantesMnt(lx, lz) - 0.05;
+                const yaw = (i * 0.9) % (Math.PI * 2);
+                const dx = Math.sin(yaw), dz = Math.cos(yaw);
+                dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1);
+                dummy.position.set(lx, gy + 0.45, lz); dummy.updateMatrix(); hBase.setMatrixAt(idx, dummy.matrix);
+                dummy.position.set(lx, gy + 2.75, lz); dummy.updateMatrix(); hShaft.setMatrixAt(idx, dummy.matrix);
+                dummy.position.set(lx + dx * 0.35, gy + 4.82, lz + dz * 0.35); dummy.updateMatrix(); hArm.setMatrixAt(idx, dummy.matrix);
+                dummy.position.set(lx + dx * 0.78, gy + 4.55, lz + dz * 0.78); dummy.updateMatrix(); hGlass.setMatrixAt(idx, dummy.matrix);
+                dummy.position.set(lx + dx * 0.78, gy + 4.92, lz + dz * 0.78); dummy.updateMatrix(); hCap.setMatrixAt(idx, dummy.matrix);
+            });
+            [hBase, hShaft, hArm, hGlass, hCap].forEach(inst => { inst.castShadow = inst !== hGlass; inst.instanceMatrix.needsUpdate = true; root.add(inst); });
+        }
+        if (modernLamps.length > 0) {
+            const mPole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.13, 6.2, 8), modernGreyMat, modernLamps.length);
+            const mArm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.10, 0.09, 1.5), modernGreyMat, modernLamps.length);
+            const mHead = new THREE.InstancedMesh(new THREE.BoxGeometry(0.40, 0.10, 0.56), bulbColorMat, modernLamps.length);
+            modernLamps.forEach(({ pt: [lx, lz], i }, idx) => {
+                const gy = sampleNantesMnt(lx, lz) - 0.05;
+                const yaw = (i * 0.9) % (Math.PI * 2);
+                const dx = Math.sin(yaw), dz = Math.cos(yaw);
+                dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1);
+                dummy.position.set(lx, gy + 3.1, lz); dummy.updateMatrix(); mPole.setMatrixAt(idx, dummy.matrix);
+                dummy.rotation.set(-0.18, yaw, 0);
+                dummy.position.set(lx + dx * 0.65, gy + 6.18, lz + dz * 0.65); dummy.updateMatrix(); mArm.setMatrixAt(idx, dummy.matrix);
+                dummy.rotation.set(0, yaw, 0);
+                dummy.position.set(lx + dx * 1.32, gy + 6.28, lz + dz * 1.32); dummy.updateMatrix(); mHead.setMatrixAt(idx, dummy.matrix);
+            });
+            [mPole, mArm, mHead].forEach(inst => { inst.castShadow = inst !== mHead; inst.instanceMatrix.needsUpdate = true; root.add(inst); });
+        }
+
+        const coneC = document.createElement('canvas'); coneC.width = 128; coneC.height = 128;
+        const cGradCtx = coneC.getContext('2d');
+        const cGrad = cGradCtx.createLinearGradient(0, 0, 0, 128);
+        cGrad.addColorStop(0.0, 'rgba(255, 214, 140, 0.85)');
+        cGrad.addColorStop(0.35, 'rgba(255, 195, 105, 0.36)');
+        cGrad.addColorStop(0.85, 'rgba(255, 165, 70, 0.04)');
+        cGrad.addColorStop(1.0, 'rgba(255, 150, 50, 0.0)');
+        cGradCtx.fillStyle = cGrad;
+        cGradCtx.fillRect(0, 0, 128, 128);
+        const coneTex = new THREE.CanvasTexture(coneC);
+        if ('colorSpace' in coneTex && THREE.SRGBColorSpace) coneTex.colorSpace = THREE.SRGBColorSpace;
 
         _lampConeMat = new THREE.MeshBasicMaterial({
-            color: '#ffcf7d',
+            map: coneTex,
+            color: '#ffd690',
             transparent: true,
             opacity: 0.09,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
             side: THREE.DoubleSide
         });
-        const coneInst = new THREE.InstancedMesh(new THREE.ConeGeometry(2.6, 5.2, 8, 1, true), _lampConeMat, lamps.length);
+        const coneInst = new THREE.InstancedMesh(new THREE.ConeGeometry(2.6, 5.2, 12, 1, true), _lampConeMat, lamps.length);
 
         const haloC = document.createElement('canvas');
         haloC.width = 128; haloC.height = 128;
@@ -1180,18 +1784,14 @@ function buildOsmPropsInstances(root) {
             const dx = Math.sin(yaw), dz = Math.cos(yaw);
             dummy.rotation.set(0, yaw, 0);
             dummy.scale.set(1, 1, 1);
+            dummy.position.set(lx + dx * 0.95, gy + 2.6, lz + dz * 0.95); dummy.updateMatrix(); coneInst.setMatrixAt(i, dummy.matrix);
 
-            dummy.position.set(lx, gy + 2.7, lz); dummy.updateMatrix(); poleInst.setMatrixAt(i, dummy.matrix);
-            dummy.position.set(lx + dx * 0.55, gy + 5.38, lz + dz * 0.55); dummy.updateMatrix(); armInst.setMatrixAt(i, dummy.matrix);
-            dummy.position.set(lx + dx * 1.12, gy + 5.30, lz + dz * 1.12); dummy.updateMatrix(); bulbInst.setMatrixAt(i, dummy.matrix);
-            dummy.position.set(lx + dx * 1.12, gy + 2.7, lz + dz * 1.12); dummy.updateMatrix(); coneInst.setMatrixAt(i, dummy.matrix);
-
-            dummy.position.set(lx + dx * 1.12, gy + 0.12, lz + dz * 1.12);
+            dummy.position.set(lx + dx * 0.95, gy + 0.12, lz + dz * 0.95);
             dummy.rotation.set(-Math.PI / 2, 0, 0);
             dummy.updateMatrix();
             haloInst.setMatrixAt(i, dummy.matrix);
         });
-        [poleInst, armInst, bulbInst, coneInst, haloInst].forEach(inst => {
+        [coneInst, haloInst].forEach(inst => {
             inst.instanceMatrix.needsUpdate = true;
             root.add(inst);
         });
@@ -1205,31 +1805,35 @@ function buildOsmPropsInstances(root) {
         }
     }
 
-    // 3. Stations Tramway TAN (Naolib Raised Parallel Platforms + Glass Shelter + Bench + Emerald Fascia + Route Totem)
+    // 3. Stations Tramway TAN (Quais granit + Abri Naolib vitré profilé + Plan rétro-éclairé + Banc bois)
     if (tramStops.length > 0) {
-        const glassMat = new THREE.MeshStandardMaterial({ color: '#93c5fd', transparent: true, opacity: 0.35, roughness: 0.08, metalness: 0.65 });
+        const glassMat = new THREE.MeshStandardMaterial({ color: '#bae6fd', transparent: true, opacity: 0.34, roughness: 0.08, metalness: 0.65 });
         const tanGreenMat = new THREE.MeshBasicMaterial({ color: '#10b981' });
-        const platformMat = new THREE.MeshStandardMaterial({ color: '#8b93a0', roughness: 0.80 });
-        const tactileMat = new THREE.MeshBasicMaterial({ color: '#facc15' });
-        const displayMat = new THREE.MeshBasicMaterial({ color: '#fde047' });
+        const platformMat = new THREE.MeshStandardMaterial({ color: '#949ca8', roughness: 0.78 });
+        const tactileMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.6 });
+        const displayMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
+        [platformMat, tactileMat].forEach(m => setupMaterialForCsm(m));
         tramStops.forEach(([sx, sz, facingYaw]) => {
-            const gy = sampleNantesMnt(sx, sz) + 0.08;
+            const gy = sampleNantesMnt(sx, sz) + 0.06;
             const st = new THREE.Group();
             st.position.set(sx, gy, sz);
             st.rotation.y = facingYaw;
-            // 11.5m raised granite boarding platform parallel to tracks (local +Z faces inward toward steel rails)
-            const plat = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.32, 2.4), platformMat); plat.position.set(0, 0.16, 0);
-            const tactile = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.04, 0.18), tactileMat); tactile.position.set(0, 0.33, 1.06);
-            const roof = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.14, 1.9), darkIronMat); roof.position.set(-0.4, 2.78, -0.15);
-            const tanStrip = new THREE.Mesh(new THREE.BoxGeometry(6.44, 0.18, 0.12), tanGreenMat); tanStrip.position.set(-0.4, 2.78, 0.80);
-            const back = new THREE.Mesh(new THREE.BoxGeometry(6.0, 2.3, 0.06), glassMat); back.position.set(-0.4, 1.44, -0.92);
-            const pL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.5, 0.12), darkIronMat); pL.position.set(-3.45, 1.44, -0.92);
-            const pR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.5, 0.12), darkIronMat); pR.position.set(2.65, 1.44, -0.92);
-            const seat = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.09, 0.45), woodMat); seat.position.set(-0.4, 0.78, -0.52);
-            const totem = new THREE.Mesh(new THREE.BoxGeometry(0.46, 3.0, 0.24), darkIronMat); totem.position.set(4.1, 1.66, 0.25);
-            const totemTop = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.56, 0.26), tanGreenMat); totemTop.position.set(4.1, 2.90, 0.25);
-            const totemDisp = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.27), displayMat); totemDisp.position.set(4.1, 2.32, 0.25);
-            st.add(plat, tactile, roof, tanStrip, back, pL, pR, seat, totem, totemTop, totemDisp);
+            const plat = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.34, 2.5), platformMat); plat.position.set(0, 0.16, 0);
+            const curb = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.36, 0.14), darkIronMat); curb.position.set(0, 0.17, 1.21);
+            const tactile = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.04, 0.22), tactileMat); tactile.position.set(0, 0.34, 1.04);
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.09, 2.0), darkIronMat); roof.position.set(-0.4, 2.78, -0.12);
+            const tanStrip = new THREE.Mesh(new THREE.BoxGeometry(6.64, 0.16, 0.10), tanGreenMat); tanStrip.position.set(-0.4, 2.78, 0.85);
+            const back = new THREE.Mesh(new THREE.BoxGeometry(6.1, 2.25, 0.05), glassMat); back.position.set(-0.4, 1.44, -0.94);
+            const sideInfo = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.25, 1.15), darkIronMat); sideInfo.position.set(-3.55, 1.44, -0.35);
+            const sideMap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.45, 0.88), displayMat); sideMap.position.set(-3.55, 1.55, -0.35);
+            const pM = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.48, 0.08), darkIronMat); pM.position.set(-0.4, 1.44, -0.94);
+            const pR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.48, 0.08), darkIronMat); pR.position.set(2.70, 1.44, -0.94);
+            const seat = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.07, 0.42), woodMat); seat.position.set(-0.4, 0.74, -0.56);
+            const totem = new THREE.Mesh(new THREE.BoxGeometry(0.42, 3.05, 0.20), darkIronMat); totem.position.set(4.2, 1.68, 0.25);
+            const totemTop = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.22), tanGreenMat); totemTop.position.set(4.2, 2.95, 0.25);
+            const totemDisp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.24), displayMat); totemDisp.position.set(4.2, 2.34, 0.25);
+            [plat, curb, tactile, roof, sideInfo, pM, pR, seat, totem].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
+            st.add(plat, curb, tactile, roof, tanStrip, back, sideInfo, sideMap, pM, pR, seat, totem, totemTop, totemDisp);
             root.add(st);
         });
     }
@@ -1268,7 +1872,7 @@ function buildOsmPropsInstances(root) {
                 const a = line[i], b = line[i + 1];
                 const dx = b[0] - a[0], dz = b[1] - a[1];
                 const len = Math.hypot(dx, dz);
-                if (len < 0.5) continue;
+                if (len < 0.5 || len > 45) continue;
                 const nx = -dz / len, nz = dx / len;
                 const yA = getCityGroundHeight(a[0], a[1]) + 5.15;
                 const yB = getCityGroundHeight(b[0], b[1]) + 5.15;
@@ -1280,93 +1884,400 @@ function buildOsmPropsInstances(root) {
         if (wirePos.length > 0) {
             const wireGeo = new THREE.BufferGeometry();
             wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wirePos, 3));
-            const wireLines = new THREE.LineSegments(
-                wireGeo,
-                new THREE.LineBasicMaterial({ color: '#475569', transparent: true, opacity: 0.72 })
-            );
+            _catenaryWireMat = new THREE.LineBasicMaterial({ color: '#303846', transparent: true, opacity: 0.48 });
+            const wireLines = new THREE.LineSegments(wireGeo, _catenaryWireMat);
             root.add(wireLines);
         }
     }
 
-    // 4. Benches across all Nantes Neighborhoods (150 wooden slat benches)
+    // 4. Bancs Nantais Authentiques (deux fins piètements fonte + 3 lames bois + 2 lames dossier + accoudoirs)
     if (benches.length > 0) {
-        const seatInst = new THREE.InstancedMesh(new THREE.BoxGeometry(2.0, 0.08, 0.56), woodMat, benches.length);
-        const backInst = new THREE.InstancedMesh(new THREE.BoxGeometry(2.0, 0.42, 0.08), woodMat, benches.length);
-        const legInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.75, 0.44, 0.52), darkIronMat, benches.length);
+        const seatInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.92, 0.06, 0.14), woodMat, benches.length * 3);
+        const backInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.92, 0.13, 0.05), woodMat, benches.length * 2);
+        const legInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.46, 0.50), darkIronMat, benches.length * 2);
+        const armInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.05, 0.46), darkIronMat, benches.length * 2);
         benches.forEach(([bx, bz, rot], i) => {
-            const gy = sampleNantesMnt(bx, bz) + 0.08;
+            const gy = sampleNantesMnt(bx, bz) + 0.04;
+            const cx = Math.cos(rot), cz = -Math.sin(rot);
+            const fx = Math.sin(rot), fz = Math.cos(rot);
             dummy.scale.set(1, 1, 1);
-            dummy.rotation.set(0, rot, 0);
-            dummy.position.set(bx, gy + 0.46, bz); dummy.updateMatrix(); seatInst.setMatrixAt(i, dummy.matrix);
-            dummy.position.set(bx - Math.sin(rot) * 0.24, gy + 0.72, bz - Math.cos(rot) * 0.24); dummy.updateMatrix(); backInst.setMatrixAt(i, dummy.matrix);
-            dummy.position.set(bx, gy + 0.22, bz); dummy.updateMatrix(); legInst.setMatrixAt(i, dummy.matrix);
+            [-0.14, 0.02, 0.18].forEach((latF, si) => {
+                dummy.rotation.set(0, rot, 0);
+                dummy.position.set(bx + fx * latF, gy + 0.45, bz + fz * latF);
+                dummy.updateMatrix();
+                seatInst.setMatrixAt(i * 3 + si, dummy.matrix);
+            });
+            [0.64, 0.80].forEach((bh, bi) => {
+                dummy.rotation.set(-0.14, rot, 0);
+                dummy.position.set(bx - fx * 0.23, gy + bh, bz - fz * 0.23);
+                dummy.updateMatrix();
+                backInst.setMatrixAt(i * 2 + bi, dummy.matrix);
+            });
+            [-0.82, 0.82].forEach((lx, li) => {
+                dummy.rotation.set(0, rot, 0);
+                dummy.position.set(bx + cx * lx, gy + 0.23, bz + cz * lx);
+                dummy.updateMatrix();
+                legInst.setMatrixAt(i * 2 + li, dummy.matrix);
+                dummy.position.set(bx + cx * lx, gy + 0.62, bz + cz * lx);
+                dummy.updateMatrix();
+                armInst.setMatrixAt(i * 2 + li, dummy.matrix);
+            });
         });
-        [seatInst, backInst, legInst].forEach(inst => {
+        [seatInst, backInst, legInst, armInst].forEach(inst => {
+            inst.castShadow = true;
+            inst.receiveShadow = true;
             inst.instanceMatrix.needsUpdate = true;
             root.add(inst);
         });
     }
 
-    // 5. Stations Bicloo (Nantes red/white bike-share racks)
+    // 5. Stations Bicloo (Tubular Steel Bike-Share Docks + Two-Wheeled Bicycles + Compact Totem)
     if (bicloo.length > 0) {
-        const railInst = new THREE.InstancedMesh(new THREE.BoxGeometry(5.6, 0.14, 0.22), new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.8 }), bicloo.length);
-        const pylonInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.45, 2.2, 0.45), new THREE.MeshStandardMaterial({ color: '#e11d48', roughness: 0.4 }), bicloo.length);
-        const bikeInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.32, 0.78, 1.45), new THREE.MeshStandardMaterial({ color: '#f43f5e', roughness: 0.35, metalness: 0.3 }), bicloo.length * 4);
+        const steelMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.85, roughness: 0.25 });
+        const redMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.36, metalness: 0.25 });
+        const tireMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.78, metalness: 0.1 });
+        [steelMat, redMat, tireMat].forEach(m => setupMaterialForCsm(m));
+
+        const railInst = new THREE.InstancedMesh(new THREE.BoxGeometry(5.8, 0.08, 0.18), steelMat, bicloo.length);
+        const pylonInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.13, 2.05, 8), darkIronMat, bicloo.length);
+        const pylonHeadInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.32, 0.65, 0.12), redMat, bicloo.length);
+        const bikeFrameInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 0.34, 0.92), redMat, bicloo.length * 4);
+        const bikeBarInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.025, 0.025, 0.42, 6), steelMat, bicloo.length * 4);
+        const wheelGeo = new THREE.TorusGeometry(0.28, 0.04, 6, 12);
+        wheelGeo.rotateY(Math.PI / 2);
+        const wheelInst = new THREE.InstancedMesh(wheelGeo, tireMat, bicloo.length * 8);
+
         bicloo.forEach(([bx, bz, rot], i) => {
             const gy = sampleNantesMnt(bx, bz) + 0.08;
             const dx = Math.cos(rot), dz = -Math.sin(rot);
+            const fx = Math.sin(rot), fz = Math.cos(rot);
             dummy.scale.set(1, 1, 1);
             dummy.rotation.set(0, rot, 0);
-            dummy.position.set(bx, gy + 0.08, bz); dummy.updateMatrix(); railInst.setMatrixAt(i, dummy.matrix);
-            dummy.position.set(bx - dx * 3.1, gy + 1.1, bz - dz * 3.1); dummy.updateMatrix(); pylonInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(bx, gy + 0.05, bz); dummy.updateMatrix(); railInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(bx - dx * 3.1, gy + 1.02, bz - dz * 3.1); dummy.updateMatrix(); pylonInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(bx - dx * 3.1, gy + 1.55, bz - dz * 3.1); dummy.updateMatrix(); pylonHeadInst.setMatrixAt(i, dummy.matrix);
             [-1.8, -0.6, 0.6, 1.8].forEach((lat, bi) => {
-                dummy.position.set(bx + dx * lat, gy + 0.45, bz + dz * lat);
-                dummy.updateMatrix();
-                bikeInst.setMatrixAt(i * 4 + bi, dummy.matrix);
+                const cx = bx + dx * lat, cz = bz + dz * lat;
+                dummy.rotation.set(0, rot, 0);
+                dummy.position.set(cx, gy + 0.50, cz); dummy.updateMatrix();
+                bikeFrameInst.setMatrixAt(i * 4 + bi, dummy.matrix);
+                dummy.rotation.set(0, rot, Math.PI * 0.5);
+                dummy.position.set(cx + fx * 0.35, gy + 0.84, cz + fz * 0.35); dummy.updateMatrix();
+                bikeBarInst.setMatrixAt(i * 4 + bi, dummy.matrix);
+                dummy.rotation.set(0, rot, 0);
+                dummy.position.set(cx + fx * 0.44, gy + 0.30, cz + fz * 0.44); dummy.updateMatrix();
+                wheelInst.setMatrixAt(i * 8 + bi * 2, dummy.matrix);
+                dummy.position.set(cx - fx * 0.44, gy + 0.30, cz - fz * 0.44); dummy.updateMatrix();
+                wheelInst.setMatrixAt(i * 8 + bi * 2 + 1, dummy.matrix);
             });
         });
-        [railInst, pylonInst, bikeInst].forEach(inst => {
+        [railInst, pylonInst, pylonHeadInst, bikeFrameInst, bikeBarInst, wheelInst].forEach(inst => {
+            inst.castShadow = true;
+            inst.receiveShadow = true;
             inst.instanceMatrix.needsUpdate = true;
             root.add(inst);
         });
     }
 
-    // 6. Colonnes Morris (illuminated cultural concert poster columns)
+    // 6. Colonnes Morris (affiches culturelles nantaises + corniche moulurée + dôme vert & fleuron doré)
     if (morris.length > 0) {
-        const morrisGreen = new THREE.MeshStandardMaterial({ color: '#064e3b', roughness: 0.45, metalness: 0.3 });
-        _morrisPosterMat = new THREE.MeshStandardMaterial({ color: '#fde68a', emissive: '#f59e0b', emissiveIntensity: 0.35, roughness: 0.4 });
-        const bodyInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.58, 0.62, 1.3, 12), morrisGreen, morris.length);
-        const posterInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.56, 0.56, 2.2, 12), _morrisPosterMat, morris.length);
-        const domeInst = new THREE.InstancedMesh(new THREE.ConeGeometry(0.74, 0.95, 12), morrisGreen, morris.length);
-        morris.forEach(([mx, mz], i) => {
-            const gy = sampleNantesMnt(mx, mz) + 0.08;
-            dummy.scale.set(1, 1, 1);
-            dummy.rotation.set(0, 0, 0);
-            dummy.position.set(mx, gy + 0.65, mz); dummy.updateMatrix(); bodyInst.setMatrixAt(i, dummy.matrix);
-            dummy.position.set(mx, gy + 2.35, mz); dummy.updateMatrix(); posterInst.setMatrixAt(i, dummy.matrix);
-            dummy.position.set(mx, gy + 3.9, mz); dummy.updateMatrix(); domeInst.setMatrixAt(i, dummy.matrix);
+        const morrisGreen = new THREE.MeshStandardMaterial({ color: '#064e3b', roughness: 0.45, metalness: 0.35 });
+        const morrisGold = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.28, metalness: 0.78 });
+        [morrisGreen, morrisGold].forEach(m => setupMaterialForCsm(m));
+        const posterTex = createMorrisPosterTexture();
+        _morrisPosterMat = new THREE.MeshStandardMaterial({
+            map: posterTex,
+            emissiveMap: posterTex,
+            emissive: '#ffffff',
+            emissiveIntensity: 0.28,
+            roughness: 0.42
         });
-        [bodyInst, posterInst, domeInst].forEach(inst => {
+        setupMaterialForCsm(_morrisPosterMat);
+        const bodyInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.62, 0.68, 1.25, 14), morrisGreen, morris.length);
+        const posterInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.56, 0.56, 2.25, 14), _morrisPosterMat, morris.length);
+        const corniceInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.76, 0.64, 0.28, 14), morrisGreen, morris.length);
+        const domeInst = new THREE.InstancedMesh(new THREE.ConeGeometry(0.78, 0.92, 14), morrisGreen, morris.length);
+        const finialInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.04, 0.12, 0.45, 8), morrisGold, morris.length);
+        morris.forEach(([mx, mz], i) => {
+            const gy = sampleNantesMnt(mx, mz) + 0.04;
+            dummy.scale.set(1, 1, 1);
+            dummy.rotation.set(0, (i * 0.7) % Math.PI, 0);
+            dummy.position.set(mx, gy + 0.62, mz); dummy.updateMatrix(); bodyInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(mx, gy + 2.36, mz); dummy.updateMatrix(); posterInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(mx, gy + 3.55, mz); dummy.updateMatrix(); corniceInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(mx, gy + 4.14, mz); dummy.updateMatrix(); domeInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(mx, gy + 4.78, mz); dummy.updateMatrix(); finialInst.setMatrixAt(i, dummy.matrix);
+        });
+        [bodyInst, posterInst, corniceInst, domeInst, finialInst].forEach(inst => {
+            inst.castShadow = true;
+            inst.receiveShadow = true;
             inst.instanceMatrix.needsUpdate = true;
             root.add(inst);
         });
     }
 
-    // 7. Nantes Terrasses de Cafés (Bouffay & Plazas)
-    const cafeSpot = plazas.slice(0, 18);
+    // 7. Terrasses de Cafés secondaires hors grandes places (gérées spécifiquement par nantes-plazas.js)
+    const cafeSpot = plazas.slice(6, 18);
     if (cafeSpot.length > 0) {
         const marbleMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.25 });
-        const tGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.05, 12);
+        const chairMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.55, metalness: 0.35 });
+        const parasolMat = new THREE.MeshStandardMaterial({ color: '#7f1d1d', roughness: 0.78 });
+        [marbleMat, chairMat, parasolMat].forEach(m => setupMaterialForCsm(m));
+        const tGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.05, 12);
         const pGeo = new THREE.CylinderGeometry(0.05, 0.16, 0.72, 8);
-        cafeSpot.forEach(([px, pz]) => {
+        const chairGeo = new THREE.BoxGeometry(0.38, 0.44, 0.38);
+        const paraPoleGeo = new THREE.CylinderGeometry(0.025, 0.025, 2.3, 6);
+        const paraCapGeo = new THREE.ConeGeometry(1.18, 0.45, 8);
+        cafeSpot.forEach(([px, pz], pIdx) => {
             const gy = sampleNantesMnt(px, pz) + 0.08;
-            [[1.2, 1.2], [-1.2, 1.2]].forEach(([ox, oz]) => {
-                const top = new THREE.Mesh(tGeo, marbleMat); top.position.set(px + ox, gy + 0.74, pz + oz);
-                const ped = new THREE.Mesh(pGeo, darkIronMat); ped.position.set(px + ox, gy + 0.36, pz + oz);
-                root.add(top, ped);
+            [[1.2, 1.2], [-1.2, 1.2]].forEach(([ox, oz], subIdx) => {
+                const tx = px + ox, tz = pz + oz;
+                const top = new THREE.Mesh(tGeo, marbleMat); top.position.set(tx, gy + 0.74, tz);
+                const ped = new THREE.Mesh(pGeo, darkIronMat); ped.position.set(tx, gy + 0.36, tz);
+                const cL = new THREE.Mesh(chairGeo, chairMat); cL.position.set(tx - 0.62, gy + 0.22, tz);
+                const cR = new THREE.Mesh(chairGeo, chairMat); cR.position.set(tx + 0.62, gy + 0.22, tz);
+                [top, ped, cL, cR].forEach(m => { m.castShadow = true; m.receiveShadow = true; root.add(m); });
+                if ((pIdx + subIdx) % 2 === 0) {
+                    const pp = new THREE.Mesh(paraPoleGeo, darkIronMat); pp.position.set(tx, gy + 1.15, tz);
+                    const pc = new THREE.Mesh(paraCapGeo, parasolMat); pc.position.set(tx, gy + 2.35, tz);
+                    pp.castShadow = true; pc.castShadow = true; pc.receiveShadow = true;
+                    root.add(pp, pc);
+                }
             });
         });
     }
+
+    // 8. Urban Micro-Details: Crosswalks, Nantes Bollards, Trash Bins, Manholes & Traffic Signals
+    if (crosswalks.length > 0) {
+        const stripeMat = new THREE.MeshStandardMaterial({
+            color: '#d8dee9',
+            roughness: 0.78,
+            polygonOffset: true,
+            polygonOffsetFactor: -4,
+            polygonOffsetUnits: -4
+        });
+        setupMaterialForCsm(stripeMat);
+        const stripesPerWalk = 5;
+        const cwInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.55, 2.3), stripeMat, crosswalks.length * stripesPerWalk);
+        crosswalks.forEach(([cx, cz, yaw, roadW], i) => {
+            const gy = sampleNantesMnt(cx, cz) + 0.17;
+            const nx = Math.cos(yaw), nz = -Math.sin(yaw);
+            const span = Math.max(3.2, Math.min(8.4, roadW || 5.2));
+            for (let s = 0; s < stripesPerWalk; s++) {
+                const frac = (s / (stripesPerWalk - 1)) - 0.5;
+                dummy.position.set(cx + nx * frac * (span - 0.9), gy, cz + nz * frac * (span - 0.9));
+                dummy.rotation.order = 'YXZ';
+                dummy.rotation.set(-Math.PI / 2, yaw, 0);
+                dummy.scale.set(1, 1, 1);
+                dummy.updateMatrix();
+                cwInst.setMatrixAt(i * stripesPerWalk + s, dummy.matrix);
+            }
+        });
+        cwInst.receiveShadow = true;
+        cwInst.instanceMatrix.needsUpdate = true;
+        root.add(cwInst);
+    }
+
+    if (bollards.length > 0) {
+        const refBandMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.4, metalness: 0.2 });
+        setupMaterialForCsm(refBandMat);
+        const bPostInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.055, 0.065, 0.85, 8), darkIronMat, bollards.length);
+        const bBandInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.058, 0.058, 0.10, 8), refBandMat, bollards.length);
+        bollards.forEach(([bx, bz], i) => {
+            const gy = sampleNantesMnt(bx, bz) + 0.08;
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(1, 1, 1);
+            dummy.position.set(bx, gy + 0.42, bz); dummy.updateMatrix(); bPostInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(bx, gy + 0.72, bz); dummy.updateMatrix(); bBandInst.setMatrixAt(i, dummy.matrix);
+        });
+        [bPostInst, bBandInst].forEach(inst => {
+            inst.castShadow = true; inst.receiveShadow = true;
+            inst.instanceMatrix.needsUpdate = true; root.add(inst);
+        });
+    }
+
+    if (trashBins.length > 0) {
+        const binMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.52, metalness: 0.45 });
+        setupMaterialForCsm(binMat);
+        const binBody = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.24, 0.21, 0.88, 10), binMat, trashBins.length);
+        const binLid = new THREE.InstancedMesh(new THREE.SphereGeometry(0.24, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), darkIronMat, trashBins.length);
+        trashBins.forEach(([tx, tz], i) => {
+            const gy = sampleNantesMnt(tx, tz) + 0.08;
+            dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
+            dummy.position.set(tx, gy + 0.44, tz); dummy.updateMatrix(); binBody.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(tx, gy + 0.88, tz); dummy.updateMatrix(); binLid.setMatrixAt(i, dummy.matrix);
+        });
+        [binBody, binLid].forEach(inst => {
+            inst.castShadow = true; inst.receiveShadow = true;
+            inst.instanceMatrix.needsUpdate = true; root.add(inst);
+        });
+    }
+
+    if (manholes.length > 0) {
+        const mhMat = new THREE.MeshStandardMaterial({ color: '#272c35', roughness: 0.65, metalness: 0.72 });
+        setupMaterialForCsm(mhMat);
+        const mhInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.36, 0.36, 0.025, 12), mhMat, manholes.length);
+        manholes.forEach(([mx, mz], i) => {
+            const gy = sampleNantesMnt(mx, mz) + 0.155;
+            dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
+            dummy.position.set(mx, gy, mz); dummy.updateMatrix(); mhInst.setMatrixAt(i, dummy.matrix);
+        });
+        mhInst.receiveShadow = true;
+        mhInst.instanceMatrix.needsUpdate = true;
+        root.add(mhInst);
+    }
+
+    if (trafficLights.length > 0) {
+        _trafficRedMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
+        _trafficGreenMat = new THREE.MeshBasicMaterial({ color: '#10b981' });
+        const tlPole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.08, 3.4, 8), darkIronMat, trafficLights.length);
+        const tlBox = new THREE.InstancedMesh(new THREE.BoxGeometry(0.24, 0.74, 0.24), darkIronMat, trafficLights.length);
+        const tlGreen = new THREE.InstancedMesh(new THREE.SphereGeometry(0.065, 8, 6), _trafficGreenMat, trafficLights.length);
+        const tlRed = new THREE.InstancedMesh(new THREE.SphereGeometry(0.065, 8, 6), _trafficRedMat, trafficLights.length);
+        trafficLights.forEach(([tx, tz, yaw], i) => {
+            const gy = sampleNantesMnt(tx, tz) + 0.08;
+            const fx = Math.sin(yaw), fz = Math.cos(yaw);
+            dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1);
+            dummy.position.set(tx, gy + 1.7, tz); dummy.updateMatrix(); tlPole.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(tx, gy + 2.95, tz); dummy.updateMatrix(); tlBox.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(tx - fx * 0.13, gy + 2.76, tz - fz * 0.13); dummy.updateMatrix(); tlGreen.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(tx - fx * 0.13, gy + 3.14, tz - fz * 0.13); dummy.updateMatrix(); tlRed.setMatrixAt(i, dummy.matrix);
+        });
+        [tlPole, tlBox, tlGreen, tlRed].forEach(inst => {
+            inst.castShadow = inst === tlPole || inst === tlBox;
+            inst.instanceMatrix.needsUpdate = true; root.add(inst);
+        });
+    }
+
+    // 9. French Enameled Street-Name Plaques from Real IGN BD TOPO Road Names (Batched Atlas = 1 Draw Call)
+    if (streetSigns.length > 0) {
+        const cols = 4, rows = Math.ceil(streetSigns.length / cols);
+        const cw = 256, ch = 64;
+        const atlasC = document.createElement('canvas');
+        atlasC.width = cols * cw;
+        atlasC.height = rows * ch;
+        const aCtx = atlasC.getContext('2d');
+        aCtx.fillStyle = '#143264';
+        aCtx.fillRect(0, 0, atlasC.width, atlasC.height);
+
+        const sPos = [], sNorm = [], sUv = [], sIdx = [];
+        const sPostInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.045, 0.05, 2.75, 6), darkIronMat, streetSigns.length);
+
+        streetSigns.forEach(([sx, sz, yaw, roadName], i) => {
+            const col = i % cols, row = Math.floor(i / cols);
+            const px = col * cw, py = row * ch;
+            aCtx.fillStyle = '#153974';
+            aCtx.fillRect(px + 2, py + 2, cw - 4, ch - 4);
+            aCtx.strokeStyle = '#f8fafc';
+            aCtx.lineWidth = 4;
+            aCtx.strokeRect(px + 6, py + 6, cw - 12, ch - 12);
+            aCtx.fillStyle = '#cbd5e1';
+            aCtx.font = 'bold 11px sans-serif';
+            aCtx.textAlign = 'center';
+            aCtx.fillText('BOUNCE CITY', px + cw * 0.5, py + 22);
+            aCtx.fillStyle = '#ffffff';
+            aCtx.font = 'bold 18px sans-serif';
+            aCtx.fillText(String(roadName || '').slice(0, 22), px + cw * 0.5, py + 47);
+
+            const gy = sampleNantesMnt(sx, sz) + 0.08;
+            dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1);
+            dummy.position.set(sx, gy + 1.38, sz); dummy.updateMatrix();
+            sPostInst.setMatrixAt(i, dummy.matrix);
+
+            const u0 = px / atlasC.width, u1 = (px + cw) / atlasC.width;
+            const v1 = 1.0 - py / atlasC.height, v0 = 1.0 - (py + ch) / atlasC.height;
+            const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+            const hw = 0.54, hh = 0.14, cy = gy + 2.68;
+            const base = sPos.length / 3;
+            sPos.push(
+                sx - cosY * hw, cy - hh, sz + sinY * hw,
+                sx + cosY * hw, cy - hh, sz - sinY * hw,
+                sx + cosY * hw, cy + hh, sz - sinY * hw,
+                sx - cosY * hw, cy + hh, sz + sinY * hw
+            );
+            const nx = Math.sin(yaw), nz = Math.cos(yaw);
+            for (let k = 0; k < 4; k++) sNorm.push(nx, 0, nz);
+            sUv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+            sIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        });
+
+        sPostInst.castShadow = true; sPostInst.instanceMatrix.needsUpdate = true; root.add(sPostInst);
+        const signGeo = new THREE.BufferGeometry();
+        signGeo.setAttribute('position', new THREE.Float32BufferAttribute(sPos, 3));
+        signGeo.setAttribute('normal', new THREE.Float32BufferAttribute(sNorm, 3));
+        signGeo.setAttribute('uv', new THREE.Float32BufferAttribute(sUv, 2));
+        signGeo.setIndex(sIdx);
+        const atlasTex = new THREE.CanvasTexture(atlasC);
+        atlasTex.anisotropy = 4;
+        if ('colorSpace' in atlasTex && THREE.SRGBColorSpace) atlasTex.colorSpace = THREE.SRGBColorSpace;
+        const signMat = new THREE.MeshStandardMaterial({ map: atlasTex, roughness: 0.35, metalness: 0.15, side: THREE.DoubleSide });
+        setupMaterialForCsm(signMat);
+        root.add(new THREE.Mesh(signGeo, signMat));
+    }
+
+    // 10. Dynamic Rain Puddle Decals & Camera-Local Rain Streak Curtain
+    if (puddles.length > 0) {
+        const pudC = document.createElement('canvas'); pudC.width = 128; pudC.height = 128;
+        const pCtx = pudC.getContext('2d');
+        const pGrad = pCtx.createRadialGradient(64, 64, 8, 64, 64, 62);
+        pGrad.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+        pGrad.addColorStop(0.62, 'rgba(220,220,220,0.85)');
+        pGrad.addColorStop(0.88, 'rgba(90,90,90,0.28)');
+        pGrad.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+        pCtx.fillStyle = pGrad;
+        pCtx.fillRect(0, 0, 128, 128);
+        const pudTex = new THREE.CanvasTexture(pudC);
+
+        _puddleMat = new THREE.MeshStandardMaterial({
+            color: '#1b2636',
+            alphaMap: pudTex,
+            transparent: true,
+            opacity: 0.0,
+            roughness: 0.04,
+            metalness: 0.65,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -5,
+            polygonOffsetUnits: -5
+        });
+        _puddleInst = new THREE.InstancedMesh(new THREE.CircleGeometry(1.0, 14), _puddleMat, puddles.length);
+        puddles.forEach(([px, pz, rx, rz, yaw], i) => {
+            const gy = sampleNantesMnt(px, pz) + 0.155;
+            dummy.position.set(px, gy, pz);
+            dummy.rotation.order = 'YXZ';
+            dummy.rotation.set(-Math.PI / 2, yaw, 0);
+            dummy.scale.set(rx, rz, 1);
+            dummy.updateMatrix();
+            _puddleInst.setMatrixAt(i, dummy.matrix);
+        });
+        _puddleInst.visible = false;
+        _puddleInst.instanceMatrix.needsUpdate = true;
+        root.add(_puddleInst);
+    }
+
+    const dropCount = 1600;
+    const dropPos = new Float32Array(dropCount * 6);
+    for (let i = 0; i < dropCount; i++) {
+        const dx = (((i * 73) % 1000) / 1000 - 0.5) * 38;
+        const dy = (((i * 197) % 1000) / 1000) * 18;
+        const dz = (((i * 337) % 1000) / 1000 - 0.5) * 38;
+        dropPos[i * 6] = dx;
+        dropPos[i * 6 + 1] = dy;
+        dropPos[i * 6 + 2] = dz;
+        dropPos[i * 6 + 3] = dx - 0.08;
+        dropPos[i * 6 + 4] = dy - 0.62;
+        dropPos[i * 6 + 5] = dz + 0.04;
+    }
+    _rainBasePos = new Float32Array(dropPos);
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(dropPos, 3));
+    _rainLines = new THREE.LineSegments(
+        rainGeo,
+        new THREE.LineBasicMaterial({ color: '#cbd5e1', transparent: true, opacity: 0.36, depthWrite: false })
+    );
+    _rainLines.frustumCulled = false;
+    _rainLines.visible = false;
+    root.add(_rainLines);
 }
 
 function buildLandmarkSignages(root) {
@@ -1461,7 +2372,19 @@ function pumpTileLoadQueue() {
                         if (obj.isMesh) {
                             const name = obj.material && obj.material.name;
                             if (name && matLib[name]) obj.material = matLib[name];
+                            if (name === 'mat_water') obj.name = 'NantesWaterSurface';
                             obj.receiveShadow = true;
+                            obj.castShadow = (
+                                wantLod === 'lod0' &&
+                                name !== 'mat_water' &&
+                                name !== 'mat_road' &&
+                                name !== 'mat_road_cobble' &&
+                                name !== 'mat_curb' &&
+                                name !== 'mat_park' &&
+                                name !== 'mat_tram_bed' &&
+                                name !== 'mat_tram'
+                            );
+                            setupMaterialForCsm(obj.material);
                         }
                     });
                     rec.meshes[wantLod] = grp;
@@ -1611,6 +2534,7 @@ export function buildCityWorld(scene) {
             _manifestLoaded = true;
             buildMntTerrainMesh(root);
             buildNantesMonuments(_monumentGroup, (x, z) => sampleNantesMnt(x, z));
+            buildNantesPlazas(root, (x, z) => sampleNantesMnt(x, z));
             buildOsmPropsInstances(root);
 
             _tileRecords.clear();
@@ -1656,10 +2580,56 @@ export function getCityLandmarks() {
     return _landmarks;
 }
 
+export function isCityStreamingIdle() {
+    if (!_manifestLoaded) return false;
+    if (_inFlightLoads > 0 || _tileLoadQueue.length > 0) return false;
+    for (const rec of _tileRecords.values()) {
+        if (rec.desiredLod && !rec.meshes[rec.desiredLod]) return false;
+    }
+    return true;
+}
+
+export function forceStreamTilesAt(x, z) {
+    if (_manifestLoaded) updateStreamingTiles(x, z);
+}
+
+export function setCityWeatherOverride(override = null) {
+    _weatherOverride = override;
+    if (override && typeof override.rain === 'number') {
+        _rainIntensity = Math.max(0, Math.min(1, override.rain));
+        _rainEnabled = _rainIntensity > 0.2;
+    }
+}
+
+export function toggleCityRain() {
+    _rainEnabled = !_rainEnabled;
+    if (_weatherOverride) _weatherOverride.rain = _rainEnabled ? 1.0 : 0.0;
+    return _rainEnabled;
+}
+
+export function getCityWeatherState() {
+    let hr = 10.0;
+    if (_weatherOverride && typeof _weatherOverride.hour === 'number') {
+        hr = _weatherOverride.hour;
+    } else if (typeof globalThis.state === 'object' && globalThis.state && typeof globalThis.state.timeMins === 'number') {
+        hr = (((globalThis.state.timeMins % 1440) + 1440) % 1440) / 60;
+    }
+    const targetRain = (_weatherOverride && typeof _weatherOverride.rain === 'number')
+        ? _weatherOverride.rain
+        : (_rainEnabled ? 1.0 : 0.0);
+    return {
+        hour: hr,
+        rain: _rainIntensity,
+        targetRain,
+        isNight: (hr >= 20.5 || hr < 6),
+        isGolden: (hr >= 17 && hr < 20.5) || (hr >= 6 && hr < 8.5)
+    };
+}
+
 export function updateCityEnvironment(tSec, playerPos) {
     const nowMs = performance.now();
     if (!_lastTimeTickAt) _lastTimeTickAt = nowMs;
-    if (nowMs - _lastTimeTickAt >= 2400) {
+    if (!_weatherOverride && nowMs - _lastTimeTickAt >= 2400) {
         _lastTimeTickAt = nowMs;
         if (typeof globalThis.state === 'object' && globalThis.state) {
             globalThis.state.timeMins = (Number(globalThis.state.timeMins) || 480) + 1;
@@ -1673,18 +2643,22 @@ export function updateCityEnvironment(tSec, playerPos) {
         }
     }
 
-    const tMins = (typeof globalThis.state === 'object' && globalThis.state && typeof globalThis.state.timeMins === 'number')
-        ? globalThis.state.timeMins
-        : 1080;
-    const hr = ((tMins % 1440) + 1440) % 1440 / 60;
-    const isNight = (hr >= 20.5 || hr < 6);
-    const isGolden = (hr >= 17 && hr < 20.5) || (hr >= 6 && hr < 8.5);
+    const wState = getCityWeatherState();
+    const hr = wState.hour;
+    const isNight = wState.isNight;
+    const isGolden = wState.isGolden;
+    if (_weatherOverride && typeof _weatherOverride.rain === 'number') {
+        _rainIntensity = wState.targetRain;
+    } else {
+        _rainIntensity += (wState.targetRain - _rainIntensity) * 0.08;
+    }
 
     if (_manifestLoaded && playerPos) {
         updateStreamingTiles(playerPos.x, playerPos.z);
         updateNearestStreetPointLights(playerPos, isNight, isGolden);
     }
     tickNantesMonuments(tSec, playerPos, isNight, isGolden);
+    tickNantesPlazas(tSec, isNight, isGolden);
 
     for (let i = 0; i < _beacons.length; i++) {
         const b = _beacons[i];
@@ -1743,8 +2717,72 @@ export function updateCityEnvironment(tSec, playerPos) {
     if (_morrisPosterMat) {
         _morrisPosterMat.emissiveIntensity = isNight ? 0.85 : (isGolden ? 0.45 : 0.08);
     }
+    if (_catenaryWireMat) {
+        _catenaryWireMat.color.set(isNight ? '#0c111a' : '#303846');
+        _catenaryWireMat.opacity = isNight ? 0.22 : 0.48;
+    }
+
+    // Botanical Wind Sway & Traffic Light Phases
+    _foliageUniforms.uTime.value = tSec;
+    _foliageUniforms.uWindStrength.value = 1.0 + _rainIntensity * 1.6;
+    if (_trafficGreenMat && _trafficRedMat) {
+        const go = Math.floor(tSec / 12) % 2 === 0;
+        _trafficGreenMat.color.setHex(go ? 0x10b981 : 0x0b2e22);
+        _trafficRedMat.color.setHex(go ? 0x451212 : 0xef4444);
+    }
+
+    // Dynamic Rain Curtain & Wet Surface Physics
+    if (_rainLines) {
+        if (_rainIntensity > 0.03) {
+            _rainLines.visible = true;
+            _rainLines.material.opacity = 0.18 + _rainIntensity * 0.28;
+            const camP = globalThis.camera ? globalThis.camera.position : playerPos;
+            if (camP) {
+                const gy = playerPos ? getCityGroundHeight(playerPos.x, playerPos.z) : 0;
+                _rainLines.position.set(camP.x, gy - 1.0, camP.z);
+            }
+            const posAttr = _rainLines.geometry.attributes.position;
+            const arr = posAttr.array;
+            const fallShift = (tSec * 19.5) % 18.0;
+            for (let i = 0; i < _rainBasePos.length; i += 6) {
+                let yTop = _rainBasePos[i + 1] - fallShift;
+                if (yTop < 0) yTop += 18.0;
+                arr[i + 1] = yTop;
+                arr[i + 4] = yTop - 0.68;
+            }
+            posAttr.needsUpdate = true;
+        } else {
+            _rainLines.visible = false;
+        }
+    }
+
+    if (_matLibrary) {
+        if (_matLibrary.mat_road) _matLibrary.mat_road.roughness = 0.76 - _rainIntensity * 0.60;
+        if (_matLibrary.mat_road_cobble) _matLibrary.mat_road_cobble.roughness = 0.84 - _rainIntensity * 0.64;
+        if (_matLibrary.mat_tram_bed) _matLibrary.mat_tram_bed.roughness = 0.85 - _rainIntensity * 0.58;
+        if (_matLibrary.mat_curb) _matLibrary.mat_curb.roughness = 0.84 - _rainIntensity * 0.55;
+    }
+    if (_terrainMat) _terrainMat.roughness = 0.90 - _rainIntensity * 0.60;
+    if (_puddleInst && _puddleMat) {
+        _puddleInst.visible = _rainIntensity > 0.02;
+        _puddleMat.opacity = _rainIntensity * 0.64;
+    }
+    if (_streetWetTintMats.length > 0) {
+        const dryCol = 1.0 - _rainIntensity * 0.18;
+        for (let i = 0; i < _streetWetTintMats.length; i++) {
+            _streetWetTintMats[i].color.setRGB(dryCol, dryCol, Math.min(1.0, dryCol + _rainIntensity * 0.02));
+        }
+    }
+
     if (_waterMat) {
-        _waterMat.emissiveIntensity = isNight ? 0.28 : 0.16;
+        _waterMat.color.set(isNight ? '#081726' : (isGolden ? '#25384a' : '#0f3f52'));
+        if (_rainIntensity > 0.1) {
+            const wetGrey = 1.0 - _rainIntensity * 0.25;
+            _waterMat.color.multiplyScalar(0.85 + 0.15 * wetGrey);
+        }
+        _waterMat.emissive.set(isNight ? '#04101c' : (isGolden ? '#2b2024' : '#071c2b'));
+        _waterMat.emissiveIntensity = isNight ? 0.20 : (isGolden ? 0.28 : 0.16);
+        _waterMat.bumpScale = 0.16 + _rainIntensity * 0.12;
     }
     if (_waterBumpTex) {
         _waterBumpTex.offset.set((tSec * 0.014) % 1, (tSec * 0.008) % 1);

@@ -672,8 +672,8 @@ export function tickCityLocomotion(tSec) {
         _headlightConeMat.opacity = lightsOn && _pose.vehicle === 'car' ? (hrNow >= 20.0 || hrNow < 6.5 ? 0.11 : 0.05) : 0;
     }
 
-    // Chase Camera Smooth Follow
-    if (globalThis.camera) {
+    // Chase Camera Smooth Follow (yielded cleanly during scripted POV captures)
+    if (globalThis.camera && !window._nantesCaptureActive) {
         const cam = globalThis.camera;
         const viewYaw = _pose.yaw + _camOrbitYaw;
         const speedFrac = Math.min(1, Math.abs(_pose.speed) / spec.maxSpeed);

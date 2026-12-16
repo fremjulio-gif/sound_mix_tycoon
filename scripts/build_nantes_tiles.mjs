@@ -9,6 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
@@ -82,8 +83,144 @@ const MONUMENT_EXCLUSIONS = [
     { name: 'Cathédrale St-Pierre', ...(() => { const [x, z] = l93ToLocal(...wgs84ToL93(-1.5503, 47.2183)); return { x, z, r: 58 }; })() },
     { name: 'Nefs des Machines', ...(() => { const [x, z] = l93ToLocal(...wgs84ToL93(-1.5642, 47.2063)); return { x, z, r: 66 }; })() },
     { name: 'Tour LU', ...(() => { const [x, z] = l93ToLocal(...wgs84ToL93(-1.5458, 47.2156)); return { x, z, r: 34 }; })() },
-    { name: 'Grue Titan Jaune', ...(() => { const [x, z] = l93ToLocal(...wgs84ToL93(-1.5681, 47.2044)); return { x, z, r: 16 }; })() }
+    { name: 'Grue Titan Jaune', ...(() => { const [x, z] = l93ToLocal(...wgs84ToL93(-1.5681, 47.2044)); return { x, z, r: 16 }; })() },
+    { name: 'Fontaine Place Royale', x: -45.4, z: -199.6, r: 12 },
+    { name: 'Opéra Graslin', x: -355.0, z: -126.0, r: 22 },
+    { name: 'Palais de la Bourse', x: -76.9, z: -29.5, r: 22 },
+    { name: 'Passage Pommeraye', x: -157.0, z: -118.0, r: 19 }
 ];
+
+function loadIgnOrthoSampler() {
+    const orthoPath = path.join(RAW_DIR, 'ign_ortho_roofs.png');
+    if (!fs.existsSync(orthoPath)) return null;
+    try {
+        const buf = fs.readFileSync(orthoPath);
+        if (buf.readUInt32BE(0) !== 0x89504e47) return null;
+        let off = 8;
+        let width = 0, height = 0, bitDepth = 0, colorType = 0;
+        const idatChunks = [];
+        while (off + 8 <= buf.length) {
+            const len = buf.readUInt32BE(off);
+            const type = buf.subarray(off + 4, off + 8).toString('ascii');
+            const data = buf.subarray(off + 8, off + 8 + len);
+            if (type === 'IHDR') {
+                width = data.readUInt32BE(0);
+                height = data.readUInt32BE(4);
+                bitDepth = data[8];
+                colorType = data[9];
+            } else if (type === 'IDAT') {
+                idatChunks.push(data);
+            } else if (type === 'IEND') {
+                break;
+            }
+            off += 12 + len;
+        }
+        const bpp = colorType === 6 ? 4 : (colorType === 2 ? 3 : 0);
+        if (!width || !height || bitDepth !== 8 || bpp === 0 || idatChunks.length === 0) return null;
+        const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+        const stride = width * bpp;
+        const pixels = new Uint8Array(width * height * bpp);
+        const paeth = (a, b, c) => {
+            const p = a + b - c;
+            const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+            return (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+        };
+        for (let y = 0; y < height; y++) {
+            const rowOff = y * (stride + 1);
+            const filter = raw[rowOff];
+            const outRow = y * stride;
+            const prevRow = (y - 1) * stride;
+            for (let x = 0; x < stride; x++) {
+                const v = raw[rowOff + 1 + x];
+                const a = x >= bpp ? pixels[outRow + x - bpp] : 0;
+                const b = y > 0 ? pixels[prevRow + x] : 0;
+                const c = (x >= bpp && y > 0) ? pixels[prevRow + x - bpp] : 0;
+                let recon = v;
+                if (filter === 1) recon = (v + a) & 0xff;
+                else if (filter === 2) recon = (v + b) & 0xff;
+                else if (filter === 3) recon = (v + ((a + b) >> 1)) & 0xff;
+                else if (filter === 4) recon = (v + paeth(a, b, c)) & 0xff;
+                pixels[outRow + x] = recon;
+            }
+        }
+        return {
+            width, height,
+            sampleRgb(gx, gz) {
+                const u = Math.max(0, Math.min(0.9999, (gx + HALF_EXTENT) / (HALF_EXTENT * 2)));
+                const v = Math.max(0, Math.min(0.9999, (gz + HALF_EXTENT) / (HALF_EXTENT * 2)));
+                const cx = Math.min(width - 1, Math.floor(u * width));
+                const cy = Math.min(height - 1, Math.floor(v * height));
+                let r = 0, g = 0, b = 0, cnt = 0;
+                for (let dy = -1; dy <= 1; dy++) {
+                    const py = cy + dy;
+                    if (py < 0 || py >= height) continue;
+                    for (let dx = -1; dx <= 1; dx++) {
+                        const px = cx + dx;
+                        if (px < 0 || px >= width) continue;
+                        const idx = (py * width + px) * bpp;
+                        r += pixels[idx]; g += pixels[idx + 1]; b += pixels[idx + 2];
+                        cnt++;
+                    }
+                }
+                return cnt > 0 ? [r / cnt, g / cnt, b / cnt] : [80, 82, 88];
+            }
+        };
+    } catch (_) {
+        return null;
+    }
+}
+
+function loadTreeSpeciesLookup() {
+    const p = path.join(RAW_DIR, 'nm_trees_species.json');
+    if (!fs.existsSync(p)) return () => [0, 1.0];
+    try {
+        const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+        const grid = new Map();
+        const classifyGenus = (gRaw) => {
+            const g = String(gRaw || '').toLowerCase();
+            if (g.includes('platanus') || g.includes('fraxinus') || g.includes('liriodendron')) return 0; // Tall plane/ash/tulip canopy
+            if (g.includes('tilia') || g.includes('carpinus') || g.includes('acer')) return 1; // Medium rounded lime/maple
+            if (g.includes('magnolia') || g.includes('prunus') || g.includes('malus')) return 2; // Ornamental flowering magnolia/cherry
+            if (g.includes('quercus') || g.includes('pinus') || g.includes('cedrus')) return 3; // Broad oak/evergreen park
+            return -1;
+        };
+        for (const rec of (Array.isArray(raw) ? raw : [])) {
+            const gp = rec.geo_point_2d;
+            if (!gp || typeof gp.lon !== 'number' || typeof gp.lat !== 'number') continue;
+            const spIdx = classifyGenus(rec.lib_genre);
+            if (spIdx < 0) continue;
+            const [lx, ly] = wgs84ToL93(gp.lon, gp.lat);
+            const [gx, gz] = l93ToLocal(lx, ly);
+            const k = `${Math.floor(gx / 24)},${Math.floor(gz / 24)}`;
+            if (!grid.has(k)) grid.set(k, spIdx);
+        }
+        return (gx, gz, hStr) => {
+            const cx = Math.floor(gx / 24), cz = Math.floor(gz / 24);
+            let sp = grid.get(`${cx},${cz}`);
+            if (sp === undefined) {
+                for (let dx = -1; dx <= 1 && sp === undefined; dx++) {
+                    for (let dz = -1; dz <= 1; dz++) {
+                        sp = grid.get(`${cx + dx},${cz + dz}`);
+                        if (sp !== undefined) break;
+                    }
+                }
+            }
+            if (sp === undefined) {
+                const hv = spatialHash01(gx, gz, 21);
+                sp = hv < 0.34 ? 0 : (hv < 0.62 ? 1 : (hv < 0.82 ? 2 : 3));
+            }
+            let hScale = 0.88 + spatialHash01(gx, gz, 29) * 0.28;
+            const hs = String(hStr || '');
+            if (hs.includes('21-30') || hs.includes('>')) hScale = 1.24;
+            else if (hs.includes('11-20')) hScale = 1.08;
+            else if (hs.includes('6-10')) hScale = 0.90;
+            else if (hs.includes('0-5') || hs.includes('<')) hScale = 0.72;
+            return [sp, Number(hScale.toFixed(2))];
+        };
+    } catch (_) {
+        return () => [0, 1.0];
+    }
+}
 
 async function fetchWithRetry(url, tries = 4) {
     let lastErr = null;
@@ -420,27 +557,28 @@ function earClipXZ(polyPts) {
 
 function makeMaterialBuckets() {
     const defs = [
-        'mat_tuffeau', 'mat_colombage', 'mat_haussmann', 'mat_brick',
+        'mat_tuffeau', 'mat_feydeau', 'mat_colombage', 'mat_haussmann', 'mat_brick',
         'mat_beton50', 'mat_modern', 'mat_tower', 'mat_shopfront',
-        'mat_roof_slate', 'mat_roof_tile', 'mat_roof_flat',
-        'mat_road', 'mat_road_cobble', 'mat_tram_bed', 'mat_tram', 'mat_water', 'mat_park'
+        'mat_roof_slate', 'mat_roof_tile', 'mat_roof_zinc', 'mat_roof_flat',
+        'mat_road', 'mat_road_cobble', 'mat_curb', 'mat_tram_bed', 'mat_tram', 'mat_water', 'mat_park'
     ];
     const map = {};
     for (const name of defs) {
-        map[name] = { pos: [], norm: [], uv: [], idx: [] };
+        map[name] = { pos: [], norm: [], uv: [], col: [], idx: [] };
     }
     return map;
 }
 
-function pushTri(bucket, p0, p1, p2, n0, n1, n2, u0, u1, u2) {
+function pushTri(bucket, p0, p1, p2, n0, n1, n2, u0, u1, u2, c0 = [1, 1, 1], c1 = [1, 1, 1], c2 = [1, 1, 1]) {
     const base = bucket.pos.length / 3;
     bucket.pos.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2]);
     bucket.norm.push(n0[0], n0[1], n0[2], n1[0], n1[1], n1[2], n2[0], n2[1], n2[2]);
     bucket.uv.push(u0[0], u0[1], u1[0], u1[1], u2[0], u2[1]);
+    bucket.col.push(c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c2[0], c2[1], c2[2]);
     bucket.idx.push(base, base + 1, base + 2);
 }
 
-function pushFlatPolyY(bucket, ptsXZ, y, uvScale = 0.05) {
+function pushFlatPolyY(bucket, ptsXZ, y, uvScale = 0.05, col = [1, 1, 1]) {
     const tris = earClipXZ(ptsXZ);
     const nUp = [0, 1, 0];
     for (let i = 0; i < tris.length; i += 3) {
@@ -449,12 +587,13 @@ function pushFlatPolyY(bucket, ptsXZ, y, uvScale = 0.05) {
             bucket,
             [a[0], y, a[1]], [b[0], y, b[1]], [c[0], y, c[1]],
             nUp, nUp, nUp,
-            [a[0] * uvScale, a[1] * uvScale], [b[0] * uvScale, b[1] * uvScale], [c[0] * uvScale, c[1] * uvScale]
+            [a[0] * uvScale, a[1] * uvScale], [b[0] * uvScale, b[1] * uvScale], [c[0] * uvScale, c[1] * uvScale],
+            col, col, col
         );
     }
 }
 
-function pushWallRing(bucket, ring, yBot, yTop, uvU = 10.0, uvV = 11.0) {
+function pushWallRing(bucket, ring, yBot, yTop, uvU = 10.0, uvV = 11.0, uOffset = 0, cBot = [1, 1, 1], cTop = [1, 1, 1]) {
     const h = Math.max(0.1, yTop - yBot);
     for (let i = 0; i < ring.length; i++) {
         const a = ring[i];
@@ -467,21 +606,35 @@ function pushWallRing(bucket, ring, yBot, yTop, uvU = 10.0, uvV = 11.0) {
         const nx = -dz / len;
         const nz = dx / len;
         const nVec = [nx, 0, nz];
-        const uMax = len / uvU;
+        const u0 = uOffset;
+        const uMax = uOffset + len / uvU;
         const vMax = h / uvV;
         pushTri(
             bucket,
             [a[0], yBot, a[1]], [b[0], yBot, b[1]], [b[0], yTop, b[1]],
             nVec, nVec, nVec,
-            [0, 0], [uMax, 0], [uMax, vMax]
+            [u0, 0], [uMax, 0], [uMax, vMax],
+            cBot, cBot, cTop
         );
         pushTri(
             bucket,
             [a[0], yBot, a[1]], [b[0], yTop, b[1]], [a[0], yTop, a[1]],
             nVec, nVec, nVec,
-            [0, 0], [uMax, vMax], [0, vMax]
+            [u0, 0], [uMax, vMax], [u0, vMax],
+            cBot, cTop, cTop
         );
     }
+}
+
+function pushBox(bucket, cx, y0, y1, cz, hx, hz, col = [1, 1, 1]) {
+    const ring = [
+        [cx - hx, cz - hz],
+        [cx - hx, cz + hz],
+        [cx + hx, cz + hz],
+        [cx + hx, cz - hz]
+    ];
+    pushWallRing(bucket, ring, y0, y1, 4.0, 4.0, 0, col, col);
+    pushFlatPolyY(bucket, ring, y1, 0.25, col);
 }
 
 function spatialHash01(cx, cz, salt = 0) {
@@ -489,76 +642,136 @@ function spatialHash01(cx, cz, salt = 0) {
     return v - Math.floor(v);
 }
 
-function classifyBuildingStyle(cx, cz, h, area, props) {
+function classifyBuildingStyle(cx, cz, h, area, props, orthoRgb = null) {
     const usage = String(props.usage_1 || '').toLowerCase();
+    const wallCode = String(props.materiaux_des_murs || '').trim();
+    const roofCode = String(props.materiaux_de_la_toiture || '').trim();
+    const year = Number(String(props.date_d_apparition || '').slice(0, 4)) || 0;
+    const minToit = Number(props.altitude_minimale_toit);
+    const maxToit = Number(props.altitude_maximale_toit);
+    const roofSpan = (Number.isFinite(minToit) && Number.isFinite(maxToit) && maxToit > minToit)
+        ? Math.max(0.4, Math.min(7.2, maxToit - minToit))
+        : null;
+
     const r = spatialHash01(cx, cz, 1);
+    const r2 = spatialHash01(cx, cz, 2);
     const urbanShop = (
-        h >= 7.2 &&
+        h >= 7.0 &&
         area >= 36 &&
-        Math.abs(cx) < 920 &&
-        Math.abs(cz) < 920 &&
+        Math.abs(cx) < 960 &&
+        Math.abs(cz) < 960 &&
         !usage.includes('industriel') &&
         (usage.includes('commercial') || spatialHash01(cx, cz, 3) < 0.56)
     );
 
-    if (h >= 24) return { wallMat: 'mat_tower', roofKind: 'crown', roofMat: 'mat_roof_flat', hasShopfront: urbanShop };
+    // 1. Determine real roof material from BD TOPO code first, then BD ORTHO roof pixel color
+    const resolveRoofMat = (fallbackMat) => {
+        if (roofCode.startsWith('1')) return 'mat_roof_tile';
+        if (roofCode.startsWith('2')) return 'mat_roof_slate';
+        if (roofCode.startsWith('3')) return 'mat_roof_zinc';
+        if (roofCode.startsWith('4')) return 'mat_roof_flat';
+        if (orthoRgb) {
+            const [or, og, ob] = orthoRgb;
+            if (or > og + 16 && or > ob + 24 && or > 110) return 'mat_roof_tile';
+            if (or > 118 && Math.abs(or - ob) < 16 && Math.abs(or - og) < 12) return 'mat_roof_zinc';
+            if (ob >= or - 4 && or < 105) return 'mat_roof_slate';
+        }
+        return fallbackMat;
+    };
+
+    const pickRoofKind = (mat, defaultKind) => {
+        if (mat === 'mat_roof_flat') return 'flat';
+        if (roofSpan !== null && roofSpan < 0.8 && h >= 12) return 'flat';
+        return defaultKind;
+    };
+
+    if (h >= 24) {
+        return { wallMat: 'mat_tower', roofKind: 'crown', roofMat: 'mat_roof_flat', roofH: 2.6, hasShopfront: urbanShop };
+    }
     if (usage.includes('industriel') || (usage.includes('commercial') && h < 10 && cz > 300)) {
-        return { wallMat: 'mat_modern', roofKind: 'flat', roofMat: 'mat_roof_flat', hasShopfront: false };
+        return { wallMat: 'mat_modern', roofKind: 'flat', roofMat: 'mat_roof_flat', roofH: 0.6, hasShopfront: false };
     }
-    // Bouffay / Château historic core
-    if (cx >= 120 && cx <= 720 && cz >= -580 && cz <= 60) {
-        if (r < 0.45) return { wallMat: 'mat_colombage', roofKind: 'pitched', roofMat: 'mat_roof_slate', hasShopfront: urbanShop };
-        if (r < 0.80) return { wallMat: 'mat_tuffeau', roofKind: 'mansard', roofMat: 'mat_roof_slate', hasShopfront: urbanShop };
-        return { wallMat: 'mat_haussmann', roofKind: 'mansard', roofMat: 'mat_roof_slate', hasShopfront: urbanShop };
+
+    // Île Feydeau XVIIIe shipowners' limestone block
+    if (cx >= 55 && cx <= 315 && cz >= -105 && cz <= 85 && (year === 0 || year < 1935)) {
+        const rm = resolveRoofMat('mat_roof_slate');
+        return { wallMat: 'mat_feydeau', roofKind: 'mansard', roofMat: rm, roofH: roofSpan || 2.8, hasShopfront: urbanShop };
     }
-    // Graslin / Place Royale / Feydeau
-    if (cx >= -520 && cx < 120 && cz >= -440 && cz <= 140) {
-        if (r < 0.55) return { wallMat: 'mat_tuffeau', roofKind: 'mansard', roofMat: 'mat_roof_slate', hasShopfront: urbanShop };
-        if (r < 0.85) return { wallMat: 'mat_haussmann', roofKind: 'mansard', roofMat: 'mat_roof_slate', hasShopfront: urbanShop };
-        return { wallMat: 'mat_beton50', roofKind: 'flat', roofMat: 'mat_roof_flat', hasShopfront: urbanShop };
+
+    // Use BD TOPO wall material code + construction era when available
+    let wallMat = null;
+    if (wallCode.startsWith('6') || (year >= 1995 && !usage.includes('religieux'))) {
+        wallMat = 'mat_modern';
+    } else if (wallCode.startsWith('3') || wallCode.startsWith('5') || (year >= 1945 && year < 1995)) {
+        wallMat = (wallCode.includes('2') || (cz > 160 && r < 0.32)) ? 'mat_brick' : 'mat_beton50';
+    } else if (wallCode.startsWith('4') || wallCode === '05') {
+        wallMat = (cx >= 120 && cx <= 720 && cz >= -580 && cz <= 60) ? 'mat_colombage' : 'mat_brick';
+    } else if (wallCode.startsWith('2')) {
+        wallMat = (cx < 140 && cz > -360 && cz < 120) ? 'mat_tuffeau' : 'mat_brick';
+    } else if (wallCode.startsWith('1')) {
+        if (cx >= 120 && cx <= 720 && cz >= -580 && cz <= 60 && year > 0 && year < 1760 && r < 0.42) {
+            wallMat = 'mat_colombage';
+        } else if ((h >= 13.5 && year >= 1840) || r < 0.34) {
+            wallMat = 'mat_haussmann';
+        } else {
+            wallMat = 'mat_tuffeau';
+        }
     }
-    // Tour Bretagne / Cours des 50-Otages
-    if (cx >= -360 && cx <= 240 && cz >= -840 && cz < -440) {
-        if (r < 0.45) return { wallMat: 'mat_beton50', roofKind: 'flat', roofMat: 'mat_roof_flat', hasShopfront: urbanShop };
-        if (r < 0.80) return { wallMat: 'mat_haussmann', roofKind: 'mansard', roofMat: 'mat_roof_slate', hasShopfront: urbanShop };
-        return { wallMat: 'mat_tuffeau', roofKind: 'mansard', roofMat: 'mat_roof_slate', hasShopfront: urbanShop };
+
+    // Fallback spatial zoning when BD TOPO code was missing
+    if (!wallMat) {
+        if (cx >= 120 && cx <= 720 && cz >= -580 && cz <= 60) {
+            wallMat = r < 0.45 ? 'mat_colombage' : (r < 0.80 ? 'mat_tuffeau' : 'mat_haussmann');
+        } else if (cx >= -520 && cx < 120 && cz >= -440 && cz <= 140) {
+            wallMat = r < 0.56 ? 'mat_tuffeau' : (r < 0.86 ? 'mat_haussmann' : 'mat_beton50');
+        } else if (cx >= -360 && cx <= 240 && cz >= -840 && cz < -440) {
+            wallMat = r < 0.42 ? 'mat_beton50' : (r < 0.78 ? 'mat_haussmann' : 'mat_tuffeau');
+        } else if (cz > 300) {
+            wallMat = r < 0.56 ? 'mat_modern' : (r < 0.80 ? 'mat_brick' : 'mat_beton50');
+        } else {
+            wallMat = r < 0.52 ? 'mat_brick' : (r < 0.80 ? 'mat_tuffeau' : 'mat_beton50');
+        }
     }
-    // Île de Nantes / Création / Chantiers
-    if (cz > 300) {
-        if (r < 0.55) return { wallMat: 'mat_modern', roofKind: 'flat', roofMat: 'mat_roof_flat', hasShopfront: urbanShop };
-        if (r < 0.80) return { wallMat: 'mat_brick', roofKind: 'pitched', roofMat: r < 0.68 ? 'mat_roof_tile' : 'mat_roof_slate', hasShopfront: urbanShop };
-        return { wallMat: 'mat_beton50', roofKind: 'flat', roofMat: 'mat_roof_flat', hasShopfront: urbanShop };
-    }
-    // Olivettes / Madeleine / Gare / Quai de la Fosse / Nord
-    if (r < 0.55) {
-        return { wallMat: 'mat_brick', roofKind: 'pitched', roofMat: spatialHash01(cx, cz, 2) > 0.42 ? 'mat_roof_tile' : 'mat_roof_slate', hasShopfront: urbanShop };
-    }
-    if (r < 0.80) {
-        return { wallMat: 'mat_tuffeau', roofKind: 'mansard', roofMat: 'mat_roof_slate', hasShopfront: urbanShop };
-    }
-    return { wallMat: 'mat_beton50', roofKind: 'flat', roofMat: 'mat_roof_flat', hasShopfront: urbanShop };
+
+    const defaultRoof = (wallMat === 'mat_modern' || wallMat === 'mat_beton50')
+        ? 'mat_roof_flat'
+        : (wallMat === 'mat_brick' ? (r2 > 0.35 ? 'mat_roof_tile' : 'mat_roof_slate')
+            : (wallMat === 'mat_haussmann' && r2 > 0.62 ? 'mat_roof_zinc' : 'mat_roof_slate'));
+    const roofMat = resolveRoofMat(defaultRoof);
+    const defaultKind = (wallMat === 'mat_tuffeau' || wallMat === 'mat_haussmann' || wallMat === 'mat_feydeau')
+        ? 'mansard'
+        : ((wallMat === 'mat_colombage' || wallMat === 'mat_brick') ? 'pitched' : 'flat');
+    const roofKind = pickRoofKind(roofMat, defaultKind);
+    const defaultRoofH = roofKind === 'mansard' ? 2.6 : (roofKind === 'pitched' ? 2.2 : 0.6);
+    const roofH = roofSpan !== null ? Math.max(1.2, Math.min(4.8, roofSpan)) : defaultRoofH;
+
+    return { wallMat, roofKind, roofMat, roofH, hasShopfront: urbanShop };
 }
 
-function addProceduralRoof(bucket, outer, cx, cz, yGutter, roofKind) {
+function addProceduralRoof(bucket, outer, cx, cz, yGutter, roofKind, roofHOverride = null, col = [1, 1, 1], detailBuckets = null) {
     if (roofKind === 'flat') {
-        const yParapet = yGutter + 0.55;
-        pushWallRing(bucket, outer, yGutter, yParapet, 12, 6);
-        pushFlatPolyY(bucket, outer, yGutter + 0.25, 0.08);
+        const yParapet = yGutter + 0.58;
+        pushWallRing(bucket, outer, yGutter, yParapet, 12, 6, 0, [col[0] * 0.88, col[1] * 0.88, col[2] * 0.88], col);
+        pushFlatPolyY(bucket, outer, yGutter + 0.28, 0.08, col);
+        if (detailBuckets && detailBuckets.hvac && outer.length >= 4 && spatialHash01(cx, cz, 51) > 0.35) {
+            pushBox(detailBuckets.hvac, cx, yGutter + 0.28, yGutter + 1.15, cz, 0.9, 0.75, [0.76, 0.78, 0.82]);
+        }
         return;
     }
     if (roofKind === 'crown') {
         const crownRing = outer.map(([x, z]) => [cx + (x - cx) * 0.72, cz + (z - cz) * 0.72]);
         const yCrown = yGutter + 2.6;
-        pushFlatPolyY(bucket, outer, yGutter, 0.08);
-        pushWallRing(bucket, crownRing, yGutter, yCrown, 10, 10);
-        pushFlatPolyY(bucket, crownRing, yCrown, 0.08);
+        pushFlatPolyY(bucket, outer, yGutter, 0.08, col);
+        pushWallRing(bucket, crownRing, yGutter, yCrown, 10, 10, 0, [col[0] * 0.9, col[1] * 0.9, col[2] * 0.9], col);
+        pushFlatPolyY(bucket, crownRing, yCrown, 0.08, col);
         return;
     }
 
-    const pull = roofKind === 'mansard' ? 0.24 : 0.42;
-    const roofH = roofKind === 'mansard' ? 2.5 : 2.1;
+    const pull = roofKind === 'mansard' ? 0.25 : 0.42;
+    const roofH = roofHOverride || (roofKind === 'mansard' ? 2.6 : 2.2);
     const inset = outer.map(([x, z]) => [cx + (x - cx) * (1 - pull), cz + (z - cz) * (1 - pull)]);
     const yPeak = yGutter + roofH;
+    const cEave = [col[0] * 0.86, col[1] * 0.86, col[2] * 0.86];
 
     // Sloped roof facets from gutter edge up to inset ridge/deck
     for (let i = 0; i < outer.length; i++) {
@@ -568,17 +781,55 @@ function addProceduralRoof(bucket, outer, cx, cz, yGutter, roofKind) {
         const b1 = inset[(i + 1) % outer.length];
         const ux = b0[0] - a0[0], uz = b0[1] - a0[1];
         const vx = a1[0] - a0[0], vz = a1[1] - a0[1];
-        // Cross product (b0-a0) x (a1-a0)
         const nx = uz * roofH;
         const ny = uz * vx - ux * vz;
         const nz = -ux * roofH;
         const nl = Math.max(1e-5, Math.hypot(nx, ny, nz));
         const nVec = [nx / nl, Math.abs(ny) / nl, nz / nl];
         const uLen = Math.hypot(ux, uz) * 0.25;
-        pushTri(bucket, [a0[0], yGutter, a0[1]], [b0[0], yGutter, b0[1]], [b1[0], yPeak, b1[1]], nVec, nVec, nVec, [0, 0], [uLen, 0], [uLen, 1]);
-        pushTri(bucket, [a0[0], yGutter, a0[1]], [b1[0], yPeak, b1[1]], [a1[0], yPeak, a1[1]], nVec, nVec, nVec, [0, 0], [uLen, 1], [0, 1]);
+        pushTri(bucket, [a0[0], yGutter, a0[1]], [b0[0], yGutter, b0[1]], [b1[0], yPeak, b1[1]], nVec, nVec, nVec, [0, 0], [uLen, 0], [uLen, 1], cEave, cEave, col);
+        pushTri(bucket, [a0[0], yGutter, a0[1]], [b1[0], yPeak, b1[1]], [a1[0], yPeak, a1[1]], nVec, nVec, nVec, [0, 0], [uLen, 1], [0, 1], cEave, col, col);
     }
-    pushFlatPolyY(bucket, inset, yPeak, 0.08);
+    pushFlatPolyY(bucket, inset, yPeak, 0.08, col);
+
+    // Classic Nantes dormer windows (lucarnes) along 1-2 longest facade eaves + brick chimney stacks (LOD0 only)
+    if (detailBuckets && detailBuckets.dormer && (roofKind === 'mansard' || (roofKind === 'pitched' && outer.length >= 4))) {
+        const edges = [];
+        for (let i = 0; i < outer.length; i++) {
+            const a0 = outer[i], b0 = outer[(i + 1) % outer.length];
+            const len = Math.hypot(b0[0] - a0[0], b0[1] - a0[1]);
+            if (len >= 7.5) edges.push({ i, a0, b0, a1: inset[i], b1: inset[(i + 1) % outer.length], len });
+        }
+        edges.sort((x, y) => y.len - x.len);
+        let dormerCount = 0;
+        for (let eIdx = 0; eIdx < Math.min(2, edges.length) && dormerCount < 3; eIdx++) {
+            const ed = edges[eIdx];
+            const nOnEdge = ed.len >= 16 ? 2 : 1;
+            for (let k = 0; k < nOnEdge && dormerCount < 3; k++) {
+                const t = (k + 1) / (nOnEdge + 1);
+                const px = ed.a0[0] * (1 - t) + ed.b0[0] * t;
+                const pz = ed.a0[1] * (1 - t) + ed.b0[1] * t;
+                const qx = ed.a1[0] * (1 - t) + ed.b1[0] * t;
+                const qz = ed.a1[1] * (1 - t) + ed.b1[1] * t;
+                const dx = px * 0.56 + qx * 0.44;
+                const dz = pz * 0.56 + qz * 0.44;
+                const dBase = yGutter + roofH * 0.20;
+                const dTop = dBase + Math.min(1.35, Math.max(0.85, roofH * 0.52));
+                pushBox(detailBuckets.dormer, dx, dBase, dTop, dz, 0.34, 0.30, [0.93, 0.91, 0.87]);
+                pushBox(bucket, dx, dTop, dTop + 0.32, dz, 0.39, 0.35, col);
+                dormerCount++;
+            }
+        }
+    }
+
+    if (detailBuckets && detailBuckets.chimney && inset.length >= 3 && spatialHash01(cx, cz, 47) > 0.30) {
+        const ptA = inset[0];
+        const chx = cx + (ptA[0] - cx) * 0.55;
+        const chz = cz + (ptA[1] - cz) * 0.55;
+        pushBox(detailBuckets.chimney, chx, yPeak - 0.15, yPeak + 1.25, chz, 0.42, 0.34, [0.92, 0.88, 0.84]);
+        pushBox(detailBuckets.chimney, chx - 0.16, yPeak + 1.25, yPeak + 1.62, chz, 0.08, 0.08, [0.78, 0.62, 0.50]);
+        pushBox(detailBuckets.chimney, chx + 0.16, yPeak + 1.25, yPeak + 1.62, chz, 0.08, 0.08, [0.78, 0.62, 0.50]);
+    }
 }
 
 // ---------- BINARY GLB 2.0 WRITER ----------
@@ -603,23 +854,26 @@ function buildGlbFromBuckets(buckets) {
     };
 
     const MAT_DEFAULTS = {
-        mat_tuffeau:   { baseColorFactor: [0.90, 0.87, 0.79, 1.0], metallicFactor: 0.04, roughnessFactor: 0.84 },
-        mat_colombage: { baseColorFactor: [0.85, 0.75, 0.59, 1.0], metallicFactor: 0.04, roughnessFactor: 0.88 },
-        mat_haussmann: { baseColorFactor: [0.80, 0.76, 0.69, 1.0], metallicFactor: 0.08, roughnessFactor: 0.85 },
-        mat_brick:     { baseColorFactor: [0.56, 0.34, 0.27, 1.0], metallicFactor: 0.06, roughnessFactor: 0.88 },
-        mat_beton50:   { baseColorFactor: [0.64, 0.66, 0.69, 1.0], metallicFactor: 0.09, roughnessFactor: 0.82 },
-        mat_modern:    { baseColorFactor: [0.31, 0.34, 0.40, 1.0], metallicFactor: 0.16, roughnessFactor: 0.70 },
-        mat_tower:     { baseColorFactor: [0.16, 0.21, 0.29, 1.0], metallicFactor: 0.42, roughnessFactor: 0.38 },
-        mat_shopfront: { baseColorFactor: [0.18, 0.16, 0.17, 1.0], metallicFactor: 0.12, roughnessFactor: 0.58 },
-        mat_roof_slate:{ baseColorFactor: [0.17, 0.20, 0.27, 1.0], metallicFactor: 0.24, roughnessFactor: 0.62 },
-        mat_roof_tile: { baseColorFactor: [0.58, 0.29, 0.21, 1.0], metallicFactor: 0.04, roughnessFactor: 0.85 },
-        mat_roof_flat: { baseColorFactor: [0.22, 0.25, 0.30, 1.0], metallicFactor: 0.12, roughnessFactor: 0.88 },
+        mat_tuffeau:     { baseColorFactor: [0.90, 0.87, 0.79, 1.0], metallicFactor: 0.04, roughnessFactor: 0.84 },
+        mat_feydeau:     { baseColorFactor: [0.89, 0.84, 0.74, 1.0], metallicFactor: 0.05, roughnessFactor: 0.82 },
+        mat_colombage:   { baseColorFactor: [0.85, 0.75, 0.59, 1.0], metallicFactor: 0.04, roughnessFactor: 0.88 },
+        mat_haussmann:   { baseColorFactor: [0.80, 0.76, 0.69, 1.0], metallicFactor: 0.08, roughnessFactor: 0.85 },
+        mat_brick:       { baseColorFactor: [0.56, 0.34, 0.27, 1.0], metallicFactor: 0.06, roughnessFactor: 0.88 },
+        mat_beton50:     { baseColorFactor: [0.64, 0.66, 0.69, 1.0], metallicFactor: 0.09, roughnessFactor: 0.82 },
+        mat_modern:      { baseColorFactor: [0.31, 0.34, 0.40, 1.0], metallicFactor: 0.16, roughnessFactor: 0.70 },
+        mat_tower:       { baseColorFactor: [0.16, 0.21, 0.29, 1.0], metallicFactor: 0.42, roughnessFactor: 0.38 },
+        mat_shopfront:   { baseColorFactor: [0.18, 0.16, 0.17, 1.0], metallicFactor: 0.12, roughnessFactor: 0.58 },
+        mat_roof_slate:  { baseColorFactor: [0.17, 0.20, 0.27, 1.0], metallicFactor: 0.24, roughnessFactor: 0.62 },
+        mat_roof_tile:   { baseColorFactor: [0.58, 0.29, 0.21, 1.0], metallicFactor: 0.04, roughnessFactor: 0.85 },
+        mat_roof_zinc:   { baseColorFactor: [0.46, 0.51, 0.56, 1.0], metallicFactor: 0.58, roughnessFactor: 0.44 },
+        mat_roof_flat:   { baseColorFactor: [0.22, 0.25, 0.30, 1.0], metallicFactor: 0.12, roughnessFactor: 0.88 },
         mat_road:        { baseColorFactor: [0.12, 0.14, 0.18, 1.0], metallicFactor: 0.08, roughnessFactor: 0.74 },
         mat_road_cobble: { baseColorFactor: [0.30, 0.31, 0.34, 1.0], metallicFactor: 0.05, roughnessFactor: 0.84 },
+        mat_curb:        { baseColorFactor: [0.48, 0.48, 0.47, 1.0], metallicFactor: 0.03, roughnessFactor: 0.86 },
         mat_tram_bed:    { baseColorFactor: [0.34, 0.37, 0.41, 1.0], metallicFactor: 0.05, roughnessFactor: 0.86 },
-        mat_tram:      { baseColorFactor: [0.76, 0.80, 0.86, 1.0], metallicFactor: 0.92, roughnessFactor: 0.22 },
-        mat_water:     { baseColorFactor: [0.06, 0.30, 0.39, 1.0], metallicFactor: 0.55, roughnessFactor: 0.14 },
-        mat_park:      { baseColorFactor: [0.15, 0.31, 0.20, 1.0], metallicFactor: 0.02, roughnessFactor: 0.92 }
+        mat_tram:        { baseColorFactor: [0.76, 0.80, 0.86, 1.0], metallicFactor: 0.92, roughnessFactor: 0.22 },
+        mat_water:       { baseColorFactor: [0.06, 0.30, 0.39, 1.0], metallicFactor: 0.55, roughnessFactor: 0.14 },
+        mat_park:        { baseColorFactor: [0.15, 0.31, 0.20, 1.0], metallicFactor: 0.02, roughnessFactor: 0.92 }
     };
 
     const primitives = [];
@@ -635,6 +889,7 @@ function buildGlbFromBuckets(buckets) {
         const posArr = new Float32Array(b.pos);
         const normArr = new Float32Array(b.norm);
         const uvArr = new Float32Array(b.uv);
+        const colArr = new Float32Array(b.col);
         const idxArr = new Uint32Array(b.idx);
 
         let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -649,6 +904,7 @@ function buildGlbFromBuckets(buckets) {
         const bvPos = appendBuffer(posArr, 34962);
         const bvNorm = appendBuffer(normArr, 34962);
         const bvUv = appendBuffer(uvArr, 34962);
+        const bvCol = appendBuffer(colArr, 34962);
         const bvIdx = appendBuffer(idxArr, 34963);
 
         const accPos = accessors.length;
@@ -657,11 +913,13 @@ function buildGlbFromBuckets(buckets) {
         accessors.push({ bufferView: bvNorm, componentType: 5126, count: normArr.length / 3, type: 'VEC3' });
         const accUv = accessors.length;
         accessors.push({ bufferView: bvUv, componentType: 5126, count: uvArr.length / 2, type: 'VEC2' });
+        const accCol = accessors.length;
+        accessors.push({ bufferView: bvCol, componentType: 5126, count: colArr.length / 3, type: 'VEC3' });
         const accIdx = accessors.length;
         accessors.push({ bufferView: bvIdx, componentType: 5125, count: idxArr.length, type: 'SCALAR' });
 
         primitives.push({
-            attributes: { POSITION: accPos, NORMAL: accNorm, TEXCOORD_0: accUv },
+            attributes: { POSITION: accPos, NORMAL: accNorm, TEXCOORD_0: accUv, COLOR_0: accCol },
             indices: accIdx,
             material: matIdx
         });
@@ -815,6 +1073,9 @@ async function run() {
     ]);
 
     const sampleMNT = makeMntSampler(mntData);
+    const orthoSampler = loadIgnOrthoSampler();
+    const resolveTreeSpecies = loadTreeSpeciesLookup();
+    if (orthoSampler) console.log(`[ORTHO] Loaded ign_ortho_roofs.png (${orthoSampler.width}x${orthoSampler.height}) for roof tone sampling`);
 
     // Initialize 7x7 tile stores (LOD0 & LOD1)
     const tileStore = [];
@@ -843,10 +1104,14 @@ async function run() {
 
             let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
             let cx = 0, cz = 0;
+            let minGndY = Infinity, gndSum = 0;
             for (const [x, z] of outer) {
                 if (x < minX) minX = x; if (x > maxX) maxX = x;
                 if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
                 cx += x; cz += z;
+                const vy = sampleMNT(x, z);
+                if (vy < minGndY) minGndY = vy;
+                gndSum += vy;
             }
             cx /= outer.length;
             cz /= outer.length;
@@ -863,29 +1128,72 @@ async function run() {
             if (nearMonument) { excludedMonuments++; continue; }
 
             const gndY = sampleMNT(cx, cz);
+            const avgGndY = gndSum / outer.length;
             const hGutter = Math.max(3.5, Number(props.hauteur) || (Number(props.nombre_d_etages) * 3.1) || 8.5);
-            const yBot = Math.max(-1.0, gndY - 1.5);
-            const yGutter = gndY + hGutter;
-            const style = classifyBuildingStyle(cx, cz, hGutter, area, props);
+            const yBot = Math.max(-1.8, Math.min(gndY, minGndY) - 2.2);
+            const yBaseGround = Math.max(gndY, avgGndY);
+            const yGutter = yBaseGround + hGutter;
+            const orthoRgb = orthoSampler ? orthoSampler.sampleRgb(cx, cz) : null;
+            const style = classifyBuildingStyle(cx, cz, hGutter, area, props, orthoRgb);
+
+            // Deterministic per-building stone tint diversity & subtle warm/cool patination + horizontal UV phase
+            const hTint = spatialHash01(cx, cz, 7);
+            const hWarm = spatialHash01(cx, cz, 11);
+            const uOffset = Number((spatialHash01(cx, cz, 13) * 3.8).toFixed(3));
+            const baseScale = 0.89 + hTint * 0.16;
+            const warmBias = (hWarm - 0.5) * 0.06;
+            const wallTopCol = [
+                Number((baseScale + warmBias).toFixed(3)),
+                Number((baseScale + warmBias * 0.35).toFixed(3)),
+                Number((baseScale - warmBias).toFixed(3))
+            ];
+            const wallBotCol = [
+                Number((wallTopCol[0] * 0.84).toFixed(3)),
+                Number((wallTopCol[1] * 0.83).toFixed(3)),
+                Number((wallTopCol[2] * 0.82).toFixed(3))
+            ];
+            const wallEaveCol = [
+                Number((wallTopCol[0] * 0.89).toFixed(3)),
+                Number((wallTopCol[1] * 0.89).toFixed(3)),
+                Number((wallTopCol[2] * 0.88).toFixed(3))
+            ];
+            const roofTint = [
+                Number((0.90 + hTint * 0.14).toFixed(3)),
+                Number((0.90 + hTint * 0.12).toFixed(3)),
+                Number((0.92 + hTint * 0.10).toFixed(3))
+            ];
 
             const [tx, tz] = getTileIdx(cx, cz);
             const tile = getTile(tx, tz);
+            const detailBuckets = (area >= 55 && area <= 1400 && hGutter < 28)
+                ? {
+                    chimney: tile.lod0.mat_brick,
+                    hvac: tile.lod0.mat_roof_flat,
+                    dormer: (area >= 60 && hGutter < 26) ? tile.lod0.mat_tuffeau : null
+                }
+                : null;
 
             // LOD0 full extrusion (ground-floor commercial storefront + upper stories) + procedural roof
             if (style.hasShopfront) {
-                const yShop = gndY + 3.8;
-                pushWallRing(tile.lod0.mat_shopfront, outer, yBot, yShop, 12.0, 4.4);
-                pushWallRing(tile.lod0[style.wallMat], outer, yShop, yGutter, 10.0, 11.0);
+                const yShop = yBaseGround + 3.85;
+                pushWallRing(tile.lod0.mat_shopfront, outer, yBot, yShop, 22.0, 4.2, uOffset, [0.85, 0.85, 0.85], [1.0, 1.0, 1.0]);
+                pushWallRing(tile.lod0[style.wallMat], outer, yShop, yGutter, 11.2, 10.2, uOffset, wallTopCol, wallEaveCol);
             } else {
-                pushWallRing(tile.lod0[style.wallMat], outer, yBot, yGutter, 10.0, 11.0);
+                pushWallRing(tile.lod0[style.wallMat], outer, yBot, yGutter, 11.2, 10.2, uOffset, wallBotCol, wallEaveCol);
             }
-            addProceduralRoof(tile.lod0[style.roofMat], outer, cx, cz, yGutter, style.roofKind);
+            if ((style.wallMat === 'mat_tuffeau' || style.wallMat === 'mat_feydeau' || style.wallMat === 'mat_haussmann') && area >= 50 && area <= 1400) {
+                const cornScale = 1 + Math.min(0.035, 0.22 / Math.max(4, Math.sqrt(area)));
+                const corniceRing = outer.map(([px, pz]) => [cx + (px - cx) * cornScale, cz + (pz - cz) * cornScale]);
+                const cCol = [0.96, 0.94, 0.90];
+                pushWallRing(tile.lod0[style.wallMat], corniceRing, yGutter - 0.34, yGutter + 0.14, 11.2, 10.2, uOffset, cCol, cCol);
+            }
+            addProceduralRoof(tile.lod0[style.roofMat], outer, cx, cz, yGutter, style.roofKind, style.roofH, roofTint, detailBuckets);
 
             // LOD1 simplified footprint massing (keep significant buildings >= 45m2)
             if (area >= 45) {
                 const box = [[minX, minZ], [minX, maxZ], [maxX, maxZ], [maxX, minZ]];
-                pushWallRing(tile.lod1[style.wallMat], box, yBot, yGutter, 12.0, 12.0);
-                pushFlatPolyY(tile.lod1[style.roofMat], box, yGutter, 0.05);
+                pushWallRing(tile.lod1[style.wallMat], box, yBot, yGutter, 12.0, 12.0, uOffset, wallBotCol, wallEaveCol);
+                pushFlatPolyY(tile.lod1[style.roofMat], box, yGutter, 0.05, roofTint);
             }
             if (area >= 30 && (maxX - minX) >= 2.2 && (maxZ - minZ) >= 2.2 && tile.colliders.length < 650) {
                 tile.colliders.push({
@@ -935,16 +1243,23 @@ async function run() {
         }
     }
 
-    // 4. IGN Roads -> Road Ribbons + Sampled Polylines for NPC Traffic
+    // 4. IGN Roads -> Road Ribbons + Raised Granite Curbs + Street Signs / Crosswalks / Manholes / Puddles
     let roadCount = 0;
     const roadLanes = [];
     const roadLampCandidates = [];
+    const streetSignCandidates = [];
+    const crosswalkCandidates = [];
+    const bollardCandidates = [];
+    const manholeCandidates = [];
+    const trafficLightCandidates = [];
+    const puddleCandidates = [];
     let roadSegStep = 0;
     for (const f of roads) {
         const props = f.properties || {};
         const imp = Number(props.importance) || 5;
         const nature = String(props.nature || '');
         if (nature.includes('Sentier') || nature.includes('Escalier')) continue;
+        const roadName = String(props.nom_voie_ban_gauche || props.nom_collaboratif_gauche || props.alias_gauche || '').trim();
         const rawW = Number(props.largeur_de_chaussee) || (imp <= 2 ? 10.5 : imp <= 4 ? 6.8 : 4.8);
         const w = Math.max(3.4, Math.min(11.6, rawW));
         const halfW = w * 0.5;
@@ -984,28 +1299,87 @@ async function run() {
                 const isCobbleRoad = (inHistoricCenter && imp >= 4) || nature.toLowerCase().includes('piéton');
                 const roadMatKey = isCobbleRoad ? 'mat_road_cobble' : 'mat_road';
                 addRibbonSegment(tile.lod0[roadMatKey], a, b, a[2], b[2], halfW);
+                if (imp <= 4 && !isCobbleRoad && a[2] < 2.6 && b[2] < 2.6) {
+                    // Raised Nantes granite curbstones flanking asphalt carriageways (LOD0 only)
+                    addRibbonSegment(tile.lod0.mat_curb, a, b, a[2] + 0.08, b[2] + 0.08, 0.20, -(halfW + 0.16));
+                    addRibbonSegment(tile.lod0.mat_curb, a, b, a[2] + 0.08, b[2] + 0.08, 0.20, (halfW + 0.16));
+                }
                 if (imp <= 4) {
                     addRibbonSegment(tile.lod1[roadMatKey], a, b, a[2], b[2], halfW);
                 }
 
-                if (Math.abs(mx) < 1150 && Math.abs(mz) < 1050) {
-                    const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
-                    if (segLen >= 8) {
-                        const dx = (b[0] - a[0]) / segLen;
-                        const dz = (b[1] - a[1]) / segLen;
-                        const nx = -dz, nz = dx;
-                        const off = halfW + 1.05;
-                        const startD = segLen >= 26 ? 13 : segLen * 0.5;
-                        for (let d = startD; d <= segLen - 2; d += 26) {
-                            const frac = d / segLen;
-                            const px = a[0] + (b[0] - a[0]) * frac;
-                            const pz = a[1] + (b[1] - a[1]) * frac;
-                            const sgn = (roadSegStep++ % 2 === 0) ? 1 : -1;
-                            roadLampCandidates.push([
-                                [px + nx * off * sgn, pz + nz * off * sgn],
-                                [px - nx * off * sgn, pz - nz * off * sgn]
+                const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+                const dx = segLen > 0.05 ? (b[0] - a[0]) / segLen : 0;
+                const dz = segLen > 0.05 ? (b[1] - a[1]) / segLen : 1;
+                const nx = -dz, nz = dx;
+                const yaw = Math.atan2(dx, dz);
+
+                if (Math.abs(mx) < 1150 && Math.abs(mz) < 1050 && segLen >= 8) {
+                    const off = halfW + 1.05;
+                    const startD = segLen >= 26 ? 13 : segLen * 0.5;
+                    for (let d = startD; d <= segLen - 2; d += 26) {
+                        const frac = d / segLen;
+                        const px = a[0] + (b[0] - a[0]) * frac;
+                        const pz = a[1] + (b[1] - a[1]) * frac;
+                        const sgn = (roadSegStep++ % 2 === 0) ? 1 : -1;
+                        roadLampCandidates.push([
+                            [px + nx * off * sgn, pz + nz * off * sgn],
+                            [px - nx * off * sgn, pz - nz * off * sgn]
+                        ]);
+                    }
+                }
+
+                // Urban micro-details collected cleanly from IGN road geometry
+                if (Math.abs(mx) < 900 && Math.abs(mz) < 850 && segLen >= 7 && a[2] < 2.6) {
+                    if (roadName && roadName.length >= 4 && !roadName.startsWith('N') && i === 0) {
+                        streetSignCandidates.push([
+                            Number((a[0] + nx * (halfW + 0.55)).toFixed(1)),
+                            Number((a[1] + nz * (halfW + 0.55)).toFixed(1)),
+                            Number(yaw.toFixed(2)),
+                            roadName.slice(0, 26)
+                        ]);
+                    }
+                    if (imp <= 4 && segLen >= 10 && !isCobbleRoad) {
+                        crosswalkCandidates.push([
+                            Number((a[0] + dx * 3.0).toFixed(1)),
+                            Number((a[1] + dz * 3.0).toFixed(1)),
+                            Number(yaw.toFixed(2)),
+                            Number(Math.min(10.0, w - 0.5).toFixed(1))
+                        ]);
+                    }
+                    if (imp <= 3 && i === 0 && segLen >= 12) {
+                        trafficLightCandidates.push([
+                            Number((a[0] + nx * (halfW + 0.48)).toFixed(1)),
+                            Number((a[1] + nz * (halfW + 0.48)).toFixed(1)),
+                            Number(yaw.toFixed(2))
+                        ]);
+                    }
+                    if (inHistoricCenter && imp >= 3) {
+                        bollardCandidates.push([
+                            Number((mx + nx * (halfW + 0.25)).toFixed(1)),
+                            Number((mz + nz * (halfW + 0.25)).toFixed(1))
+                        ]);
+                        if (segLen >= 14) {
+                            bollardCandidates.push([
+                                Number((mx + dx * 3.5 + nx * (halfW + 0.25)).toFixed(1)),
+                                Number((mz + dz * 3.5 + nz * (halfW + 0.25)).toFixed(1))
                             ]);
                         }
+                    }
+                    if (!isCobbleRoad && (roadSegStep % 3 === 0)) {
+                        manholeCandidates.push([
+                            Number((mx + nx * (halfW * 0.48)).toFixed(1)),
+                            Number((mz + nz * (halfW * 0.48)).toFixed(1))
+                        ]);
+                    }
+                    if ((roadSegStep % 4 === 0)) {
+                        puddleCandidates.push([
+                            Number((mx - nx * (halfW * 0.35)).toFixed(1)),
+                            Number((mz - nz * (halfW * 0.35)).toFixed(1)),
+                            Number((1.1 + spatialHash01(mx, mz, 61) * 1.4).toFixed(2)),
+                            Number((1.8 + spatialHash01(mx, mz, 63) * 2.2).toFixed(2)),
+                            Number(yaw.toFixed(2))
+                        ]);
                     }
                 }
             }
@@ -1292,7 +1666,33 @@ async function run() {
         return perTile.flat();
     };
 
-    const treesThinned = thinPerTile(nmProps.trees, 14, 44);
+    const treesThinnedRaw = thinPerTile(nmProps.trees, 13, 48);
+    // Boost botanical density in Jardin des Plantes, Cours Cambronne, Île de Versailles & Parc des Chantiers
+    const parkSeeds = [
+        { minX: 980, maxX: 1320, minZ: -810, maxZ: -560, step: 22, spBias: 2 },
+        { minX: -340, maxX: -245, minZ: 55, maxZ: 120, step: 14, spBias: 1 },
+        { minX: 355, maxX: 465, minZ: -1020, maxZ: -860, step: 18, spBias: 3 },
+        { minX: -720, maxX: -480, minZ: 590, maxZ: 740, step: 20, spBias: 0 }
+    ];
+    for (const ps of parkSeeds) {
+        for (let px = ps.minX; px <= ps.maxX; px += ps.step) {
+            for (let pz = ps.minZ; pz <= ps.maxZ; pz += ps.step) {
+                const jx = Number((px + (spatialHash01(px, pz, 71) - 0.5) * 6).toFixed(1));
+                const jz = Number((pz + (spatialHash01(px, pz, 73) - 0.5) * 6).toFixed(1));
+                if (isClearProp(jx, jz, 2.5) && sampleMNT(jx, jz) >= 0.2) {
+                    treesThinnedRaw.push([jx, jz]);
+                }
+            }
+        }
+    }
+    const treeHeightMap = new Map();
+    for (const tr of nmProps.trees) {
+        treeHeightMap.set(`${tr.x},${tr.z}`, tr.h);
+    }
+    const treesThinned = treesThinnedRaw.slice(0, 2600).map(([tx, tz]) => {
+        const [spIdx, hScale] = resolveTreeSpecies(tx, tz, treeHeightMap.get(`${tx},${tz}`));
+        return [tx, tz, spIdx, hScale];
+    });
     const lampsThinned = thinPerTile(nmProps.lamps, 18, 52);
 
     // Supplement missing streetlamps along real IGN road curbs in central Nantes (min 20m spacing)
@@ -1492,6 +1892,53 @@ async function run() {
         }
     }
 
+    // Filter real street details cleanly (cell-thinned & clear of buildings)
+    const thinGeneric = (cands, cell, maxCount, checkWater = true) => {
+        const out = [];
+        const seen = new Set();
+        for (const item of cands) {
+            const px = item[0], pz = item[1];
+            const k = `${Math.floor(px / cell)},${Math.floor(pz / cell)}`;
+            if (seen.has(k)) continue;
+            if (checkWater && sampleMNT(px, pz) < 0.08) continue;
+            if (!isClearProp(px, pz, 0.7)) continue;
+            seen.add(k);
+            out.push(item);
+            if (out.length >= maxCount) break;
+        }
+        return out;
+    };
+
+    const streetSigns = thinGeneric(streetSignCandidates, 75, 130);
+    const crosswalks = thinGeneric(crosswalkCandidates, 72, 140);
+    const bollards = thinGeneric(bollardCandidates, 5, 420);
+    const manholes = thinGeneric(manholeCandidates, 32, 180);
+    const trafficLights = thinGeneric(trafficLightCandidates, 68, 85);
+    const puddles = thinGeneric(puddleCandidates, 38, 140);
+
+    const trashBins = [];
+    const seenBinCell = new Set();
+    for (const b of benches) {
+        if (trashBins.length >= 180) break;
+        const tbx = Number((b[0] + 1.35).toFixed(1));
+        const tbz = Number((b[1] + 0.5).toFixed(1));
+        const bk = `${Math.floor(tbx / 28)},${Math.floor(tbz / 28)}`;
+        if (!seenBinCell.has(bk) && isClearProp(tbx, tbz, 0.8) && sampleMNT(tbx, tbz) >= 0.1) {
+            seenBinCell.add(bk);
+            trashBins.push([tbx, tbz]);
+        }
+    }
+    for (const st of tramStops) {
+        if (trashBins.length >= 180) break;
+        const tbx = Number((st[0] + 2.8).toFixed(1));
+        const tbz = Number((st[1] + 0.8).toFixed(1));
+        const bk = `${Math.floor(tbx / 28)},${Math.floor(tbz / 28)}`;
+        if (!seenBinCell.has(bk) && isClearProp(tbx, tbz, 0.8)) {
+            seenBinCell.add(bk);
+            trashBins.push([tbx, tbz]);
+        }
+    }
+
     const propsOut = {
         trees: treesThinned,
         lamps: lampsThinned,
@@ -1500,6 +1947,13 @@ async function run() {
         benches,
         bicloo,
         morris,
+        streetSigns,
+        crosswalks,
+        bollards,
+        trashBins,
+        trafficLights,
+        manholes,
+        puddles,
         fountains: nmProps.plazas
             .filter(p => p.kind.toLowerCase().includes('fontaine') || p.name.toLowerCase().includes('fontaine'))
             .slice(0, 14)
