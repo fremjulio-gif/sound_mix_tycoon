@@ -7,6 +7,8 @@ import { addGroundDetail, getPaving, makeLawnMaterial } from './city-materials.j
 import { loadWaterEdge, shoreDistance, waterUniforms } from './water-edge.js';
 import { buildNantesTrees, updateNantesTrees } from './nantes-trees.js';
 import { buildTramStations, updateTramStations } from './tram-stations.js';
+import { insideCastle } from './monuments-detail.js';
+import { loadSurfaces, makeWaterMaterial, surfacesReady, updateSurfaces, varyRoofs } from './city-surfaces.js';
 import { areStreetsReady, loadNantesStreets, roadDrop, roadMaskUniforms, updateNantesStreets } from './nantes-streets.js';
 import { loadNantesFacades, updateNantesFacades } from './nantes-facades.js';
 import {
@@ -55,7 +57,6 @@ let _lampConeMat = null;
 let _lampBulbMats = [];
 let _morrisPosterMat = null;
 let _waterMat = null;
-let _waterBumpTex = null;
 let _terrainMesh = null, _terrainTint = null;
 let _terrainMat = null;
 let _puddleMat = null;
@@ -733,38 +734,7 @@ function getMaterialLibrary() {
     rCtx.fillStyle = '#1f1e1b';
     rCtx.fillRect(15, 0, 6, 256);
     rCtx.fillRect(235, 0, 6, 256);
-    const waterBumpC = document.createElement('canvas'); waterBumpC.width = 256; waterBumpC.height = 256;
-    const wbCtx = waterBumpC.getContext('2d');
-    const wbImg = wbCtx.createImageData(256, 256);
-    for (let y = 0; y < 256; y++) {
-        const v = (y / 256) * Math.PI * 2;
-        for (let x = 0; x < 256; x++) {
-            const u = (x / 256) * Math.PI * 2;
-            const wv = Math.sin(u * 4 + v * 2) * 0.4 + Math.cos(u * 7 - v * 5) * 0.35 + Math.sin(v * 9 + u) * 0.25;
-            const g = Math.max(0, Math.min(255, Math.round(128 + wv * 58)));
-            const idx = (y * 256 + x) * 4;
-            wbImg.data[idx] = g;
-            wbImg.data[idx + 1] = g;
-            wbImg.data[idx + 2] = g;
-            wbImg.data[idx + 3] = 255;
-        }
-    }
-    wbCtx.putImageData(wbImg, 0, 0);
-    _waterBumpTex = makeScaledCanvasTexture(waterBumpC, false, 45, 45);
-
-    _waterMat = new THREE.MeshStandardMaterial({
-        color: '#0e3c50',
-        emissive: '#071c2b',
-        emissiveIntensity: 0.22,
-        bumpMap: _waterBumpTex,
-        bumpScale: 0.16,
-        roughness: 0.24,
-        metalness: 0.26,
-        vertexColors: true,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1
-    });
+    _waterMat = makeWaterMaterial();
 
     const slateC = document.createElement('canvas'); slateC.width = 512; slateC.height = 512;
     const sCtx = slateC.getContext('2d');
@@ -938,6 +908,7 @@ function getMaterialLibrary() {
         mat_water: _waterMat,
         mat_park: makeLawnMaterial(-1, roadMaskUniforms)
     };
+    varyRoofs(_matLibrary.mat_roof_slate, 'slate', [1.12, 1.08, 1.02]); varyRoofs(_matLibrary.mat_roof_zinc, 'zinc'); varyRoofs(_matLibrary.mat_roof_flat, 'flat', [1.7, 1.62, 1.5]); varyRoofs(_matLibrary.mat_roof_tile, 'tile');
     addGroundDetail(_matLibrary.mat_road, 1);
     addGroundDetail(_matLibrary.mat_road_cobble, 0, { tile: getPaving('sett').tile });
     addGroundDetail(_matLibrary.mat_tram_bed);
@@ -1889,7 +1860,7 @@ function pumpTileLoadQueue() {
                             const name = obj.material && obj.material.name;
                             if (name && matLib[name]) obj.material = matLib[name];
                             if (GROUND_MATS.has(name)) faceUp(obj.geometry);
-                            if (name === 'mat_park') obj.position.y += 0.03; // posées sur le terrain, écartées des rues par le shader
+                            if (name === 'mat_park') obj.userData.park = true; // remplacées par la pelouse peinte dans le sol
                             if (name === 'mat_water') obj.name = 'NantesWaterSurface';
                             obj.receiveShadow = true;
                             obj.castShadow = (
@@ -1906,6 +1877,7 @@ function pumpTileLoadQueue() {
                             setupMaterialForCsm(obj.material);
                         }
                     });
+                    if (Math.abs(grp.position.x) < 1e9 && rec.meta) clearCastleTiles(grp);
                     rec.meshes[wantLod] = grp;
                     _tileContainer.add(grp);
                     applyLoadedTileLods(rec);
@@ -1926,6 +1898,18 @@ function pumpTileLoadQueue() {
         };
         loadAttempt(0);
     }
+}
+
+/** Le château détaillé remplace les volumes IGN de son emprise : leurs triangles sont retirés des tuiles. */
+const _cv = new THREE.Vector3();
+function clearCastleTiles(grp) {
+    grp.updateMatrixWorld(true);
+    grp.traverse((o) => {
+        const name = o.isMesh && o.material && o.material.name, g = o.geometry; if (!name || GROUND_MATS.has(name) || name === 'mat_water' || !g.index) return;
+        const P = g.attributes.position, ix = g.index.array, keep = []; let cut = 0;
+        for (let i = 0; i < ix.length; i += 3) { let x = 0, z = 0; for (let k = 0; k < 3; k++) { _cv.fromBufferAttribute(P, ix[i + k]).applyMatrix4(o.matrixWorld); x += _cv.x / 3; z += _cv.z / 3; if (k === 0 && Math.hypot(_cv.x - 615.9, _cv.z + 361.7) > 140) { x = 1e6; break; } } if (x < 1e5 && insideCastle(x, z)) cut++; else keep.push(ix[i], ix[i + 1], ix[i + 2]); }
+        if (cut) o.geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(keep), 1));
+    });
 }
 
 const GROUND_MATS = new Set(['mat_road', 'mat_road_cobble', 'mat_curb', 'mat_tram_bed', 'mat_tram', 'mat_park']);
@@ -2094,8 +2078,8 @@ export function buildCityWorld(scene) {
             decodeWaterMask(manifest.waterMask);
             _manifestLoaded = true;
             buildMntTerrainMesh(root);
-            buildNantesMonuments(_monumentGroup, (x, z) => sampleNantesMnt(x, z) + 0.12);
-            buildNantesPlazas(root, (x, z) => sampleNantesMnt(x, z) + 0.11);
+            buildNantesMonuments(_monumentGroup, (x, z) => sampleNantesMnt(x, z) + 0.12, _waterMat);
+            buildNantesPlazas(root, (x, z) => landHeight(x, z) + 0.03);
             buildOsmPropsInstances(root);
             optimizeStaticCity(root);
             // Petit mobilier : son ombre ne se voit pas, mais coûte trois rendus par objet
@@ -2104,6 +2088,7 @@ export function buildCityWorld(scene) {
                 if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
                 if (o.geometry.boundingSphere.radius < 0.75) o.castShadow = false;
             });
+            loadSurfaces(root, manifest.mnt);
             loadWaterEdge(root, landHeight);
             loadNantesStreets(root, deckHeight, _terrainMat, _terrainMesh, _terrainTint).then(hideTileRoads);
             loadNantesFacades(root, deckHeight);
@@ -2230,6 +2215,8 @@ export function updateCityEnvironment(tSec, playerPos) {
         updateInstancedLods(cam.x, cam.z, getQuality().dist);
         updateNantesFacades(cam.x, cam.z, hr);
         updateNantesStreets(cam.x, cam.z, _rainIntensity, tSec);
+        updateSurfaces(cam, hr, tSec, _rainIntensity);
+        if (surfacesReady() && _tileContainer) for (const g of _tileContainer.children) if (!g.userData.parkOff) { g.userData.parkOff = true; g.traverse((o) => { if (o.userData.park) o.visible = false; }); }
         updateTramStations(hr, cam.x, cam.z);
         updateNantesTrees(cam.x, cam.z, getQuality().dist);
     }
@@ -2354,17 +2341,4 @@ export function updateCityEnvironment(tSec, playerPos) {
         }
     }
 
-    if (_waterMat) {
-        _waterMat.color.set(isNight ? '#081726' : (isGolden ? '#25384a' : '#0f3f52'));
-        if (_rainIntensity > 0.1) {
-            const wetGrey = 1.0 - _rainIntensity * 0.25;
-            _waterMat.color.multiplyScalar(0.85 + 0.15 * wetGrey);
-        }
-        _waterMat.emissive.set(isNight ? '#04101c' : (isGolden ? '#2b2024' : '#071c2b'));
-        _waterMat.emissiveIntensity = isNight ? 0.20 : (isGolden ? 0.28 : 0.16);
-        _waterMat.bumpScale = 0.16 + _rainIntensity * 0.12;
-    }
-    if (_waterBumpTex) {
-        _waterBumpTex.offset.set((tSec * 0.014) % 1, (tSec * 0.008) % 1);
-    }
 }

@@ -8,7 +8,7 @@ import { setupMaterialForCsm } from './city-postfx.js';
  */
 const FRONT = 1.42, REAR = -1.40, R = 0.348, ARCH = 0.392, SILL = 0.175;
 /** Interpolation d'Hermite : pas de marches entre deux cotes. */
-function curve(K, z) {
+export function curve(K, z) {
     const n = K.length - 1; if (z <= K[0][0]) return K[0][1]; if (z >= K[n][0]) return K[n][1]; let i = 1; while (K[i][0] < z) i++;
     const d = (k) => (K[k + 1][1] - K[k][1]) / (K[k + 1][0] - K[k][0]), m = (k) => { if (k === 0) return d(0); if (k === n) return d(n - 1); const a = d(k - 1), b = d(k); return a * b <= 0 ? 0 : 2 * a * b / (a + b); };
     const h = K[i][0] - K[i - 1][0], t = (z - K[i - 1][0]) / h, t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * K[i - 1][1] + (t3 - 2 * t2 + t) * h * m(i - 1) + (3 * t2 - 2 * t3) * K[i][1] + (t3 - t2) * h * m(i);
@@ -21,7 +21,7 @@ const ROOF = [[-1.86, 0.955], [-1.55, 1.075], [-1.15, 1.235], [-0.7, 1.338], [-0
 const RAIL = [[-1.86, 0.70], [-1.2, 0.60], [-0.5, 0.555], [0.0, 0.56], [0.5, 0.63], [1.04, 0.74]];
 
 /** Coque par demi-sections [x, y, a, b] ; a et b vont au shader. */
-function loft(sections, part) {
+export function loft(sections, part) {
     const p = [], q = [], ix = [], n = sections[0][1].length, ring = 2 * n - 1;
     for (const [z, P] of sections) { for (let i = 0; i < ring; i++) { const s = i < n ? 1 : -1, v = P[i < n ? i : ring - 1 - i]; p.push(v[0] * s, v[1], z + (v[4] || 0)); q.push(part, v[2] || 0, v[3] || 0); } }
     for (let s = 0; s < sections.length - 1; s++) for (let i = 0; i < ring - 1; i++) { const a = s * ring + i, c = a + ring; ix.push(a, a + 1, c, a + 1, c + 1, c); }

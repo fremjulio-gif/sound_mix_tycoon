@@ -1792,7 +1792,7 @@ import { createHero, defaultGender, loadHeroes } from './hero-avatars.js';
             const vPos = visorGeo.attributes.position;
             for (let i = 0; i < vPos.count; i++) {
                 const vx = vPos.getX(i), vy = vPos.getY(i), vz = vPos.getZ(i);
-                const tFront = (vz + 0.045) / 0.090;
+                const tFront = Math.max(0, (vz + 0.045) / 0.090);
                 const xScale = 1.0 - 0.19 * Math.pow(tFront, 1.85);
                 const nx = vx * xScale;
                 const archY = -0.017 * Math.pow(nx / 0.086, 2) - tFront * 0.011;

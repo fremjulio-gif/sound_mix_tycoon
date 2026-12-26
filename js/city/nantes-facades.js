@@ -1,3 +1,5 @@
+import { insideCastle } from './monuments-detail.js';
+import { LAMP_GLSL, MNT_GLSL, mntUniform, surfaceUniforms } from './city-surfaces.js';
 import { THREE } from '../core/libs.js';
 import { getQuality, onQualityChange } from '../core/quality.js';
 import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
@@ -117,6 +119,7 @@ const WORLD_V = (sh) => sh.replace('#include <project_vertex>', '#include <proje
 function patina(mat, key, detail = 0) {
     mat.onBeforeCompile = (s) => {
         if (detail) { s.uniforms.uDetail = _f.detail; s.uniforms.uDetailOn = _f.detailOn; }
+        Object.assign(s.uniforms, surfaceUniforms, mntUniform);
         s.vertexShader = 'varying vec3 vFW;\n' + WORLD_V(s.vertexShader);
         s.fragmentShader = 'varying vec3 vFW;\n' + NOISE + s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
             { float al = vFW.x * 0.83 + vFW.z * 0.77;
@@ -127,6 +130,7 @@ function patina(mat, key, detail = 0) {
               ${detail ? `if (uDetailOn > 0.5) { vec2 du = DUV; vec3 q = texture2D(uDetail, du).rgb * 0.62 + texture2D(uDetail, du * 0.31 + 0.17).rgb * 0.38; gDet = q; float near = smoothstep(90.0, 20.0, length(vViewPosition)); diffuseColor.rgb *= 1.0 + (q.b - 0.5) * ${(detail * 1.5).toFixed(2)} * (0.45 + 0.55 * near); }` : ''} }`)
             .replace('#include <normal_fragment_maps>', detail ? `#include <normal_fragment_maps>
               if (uDetailOn > 0.5) { vec2 du = DUV; vec3 n = vec3((gDet.rg * 2.0 - 1.0) * ${(detail * 1.6).toFixed(2)}, 1.0), q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 s0 = dFdx(du), s1 = dFdy(du); vec3 a = cross(q1, normal), b = cross(normal, q0), T = a * s0.x + b * s1.x, B = a * s0.y + b * s1.y; float k = max(dot(T, T), dot(B, B)); k = k == 0.0 ? 0.0 : inversesqrt(k); normal = normalize(T * k * n.x + B * k * n.y + normal); }` : '#include <normal_fragment_maps>');
+        s.fragmentShader = `${LAMP_GLSL} ${MNT_GLSL}\n` + s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n { float hy = vFW.y - landY(vFW.xz); totalEmissiveRadiance += diffuseColor.rgb * lampLight(vFW.xz) * 0.75 * smoothstep(-0.5, 1.5, hy) * exp(-max(0.0, hy - 3.0) * 0.26); }');
         if (detail) s.fragmentShader = 'uniform sampler2D uDetail; uniform float uDetailOn; vec3 gDet = vec3(0.5);\n#define DUV (vMapUv * 2.4)\n' + s.fragmentShader;
     };
     mat.customProgramCacheKey = () => `facade-${key}`;
@@ -250,7 +254,7 @@ function materials() {
         open: openingMaterial(),
         paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, side: THREE.DoubleSide }),
         sign: new THREE.MeshStandardMaterial({ map: signTexture(), vertexColors: true, roughness: 0.5, alphaTest: 0.35, emissive: '#ffe2b0', emissiveIntensity: 0 }),
-        slate: patina(new THREE.MeshStandardMaterial({ map: slateTexture(), vertexColors: true, roughness: 0.52, metalness: 0.12 }), 'slate'),
+        slate: patina(new THREE.MeshStandardMaterial({ map: slateTexture(), vertexColors: true, roughness: 0.52, metalness: 0.12, color: '#d6cbbd' }), 'slate'),
         iron: new THREE.MeshStandardMaterial({ color: '#15181b', alphaMap: ironTexture(), alphaTest: 0.32, side: THREE.DoubleSide, roughness: 0.48, metalness: 0.6 }),
         trim: patina(new THREE.MeshStandardMaterial({ color: '#efe9da', roughness: 0.86 }), 'trim')
     };
@@ -559,6 +563,7 @@ export async function loadNantesFacades(root, ground, zones = ['graslin', 'centr
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
             data.buildings.forEach((b, i) => {
+                if (b.e.every(([a, c, d, e]) => insideCastle((a + d) / 2, (c + e) / 2))) return;
                 const [x0, z0, x1, z1] = b.e[0], x = (x0 + x1) / 2, z = (z0 + z1) / 2, ci = Math.floor(x / CELL), cj = Math.floor(z / CELL), key = `${ci}_${cj}`;
                 let c = cells.get(key);
                 if (!c) cells.set(key, c = { key, x: (ci + 0.5) * CELL, z: (cj + 0.5) * CELL, list: [], group: null, busy: false });

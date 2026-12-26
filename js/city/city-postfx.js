@@ -269,9 +269,9 @@ export function updateCityLightingAndPostFx(weatherState, scene, camera) {
     }
 
     if (scene && scene.fog) {
-        mixDay(scene.fog.color, w, pick('#b3c8dc', '#9fbfe0'), pick('#c7b2a2', '#b9806a'), '#0c1326');
+        mixDay(scene.fog.color, w, pick('#9db4cb', '#93b2d4'), pick('#c7b2a2', '#b9806a'), '#0c1326');
         scene.fog.color.lerp(_postState.tmpCol.set(w.night > 0.5 ? '#151b28' : '#737f8c'), rain * 0.68);
-        scene.fog.density = mixNum(w, 0.00115, 0.00135, 0.0019) + rain * 0.0014;
+        scene.fog.density = mixNum(w, 0.00078, 0.00100, 0.0015) + rain * 0.0014;
     }
 
     const rainSunAtten = 1.0 - 0.72 * rain;
@@ -281,7 +281,7 @@ export function updateCityLightingAndPostFx(weatherState, scene, camera) {
     if (globalThis.hemiLight) {
         const h = globalThis.hemiLight;
         // L'essentiel de l'ambiance vient désormais du ciel (scene.environment) : l'hémisphère ne fait que déboucher.
-        h.intensity = mixNum(w, 1.15, 1.00, 0.62) + rain * 0.16;
+        h.intensity = mixNum(w, 1.15, 1.00, 0.85) + rain * 0.16;
         mixDay(h.color, w, '#dbe6f4', pick('#cfd2e2', '#c9bfe0'), '#7f97cf');
         mixDay(h.groundColor, w, '#a89a86', pick('#a08a74', '#9a6a4a'), '#46342a');
         h.color.lerp(_postState.tmpCol.set(w.night > 0.5 ? '#4f5d75' : '#b7c4d1'), rain * 0.55);
@@ -315,7 +315,7 @@ export function updateCityLightingAndPostFx(weatherState, scene, camera) {
     L.sunGlow = (sunUp ? mixNum(w, 0.22, pick(0.62, 0.95), 0.0) : 0.10) * swap * (1 - rain * 0.8);
     L.sunDir = _postState.sunDir;
     L.sunCol = [sunCol.r, sunCol.g, sunCol.b];
-    L.haze = mixNum(w, 0.0011, pick(0.0016, 0.0024), 0.0022) + rain * 0.0030;
+    L.haze = mixNum(w, 0.0006, pick(0.0010, 0.0016), 0.0014) + rain * 0.0030;
     L.hazeTop = 14;
     const hz = mixDay(_postState.tmpCol, w, pick('#b9cddf', '#a9c8e6'), pick('#cfb7a2', '#d08a66'), '#1a2442');
     L.hazeCol = [hz.r * (1 - rain * 0.35), hz.g * (1 - rain * 0.28), hz.b * (1 - rain * 0.16)];

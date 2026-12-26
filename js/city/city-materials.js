@@ -1,3 +1,4 @@
+import { LAMP_GLSL, LAWN_GLSL, surfaceUniforms } from './city-surfaces.js';
 import { THREE } from '../core/libs.js';
 
 const _tl = new THREE.TextureLoader();
@@ -67,9 +68,9 @@ export function getPaving(kind) {
 export function makeLawnMaterial(offset = -2, mask = null) {
     const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset });
     m.onBeforeCompile = (sh) => {
-        if (mask) Object.assign(sh.uniforms, mask);
+        Object.assign(sh.uniforms, surfaceUniforms, mask || {});
         sh.vertexShader = 'varying vec3 vGroundW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vGroundW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-        sh.fragmentShader = `varying vec3 vGroundW; float gGr; ${mask ? 'uniform sampler2D uRoadMask; uniform float uRoadMaskOn;' : ''}
+        sh.fragmentShader = `varying vec3 vGroundW; float gGr; ${LAMP_GLSL} ${mask ? 'uniform sampler2D uRoadMask; uniform float uRoadMaskOn;' : ''}
             float gh(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
             float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(gh(i), gh(i+vec2(1,0)), f.x), mix(gh(i+vec2(0,1)), gh(i+vec2(1,1)), f.x), f.y); }
             ` + sh.fragmentShader.replace('#include <color_fragment>', `
@@ -78,7 +79,7 @@ export function makeLawnMaterial(offset = -2, mask = null) {
                   vec3 g = mix(vec3(0.020, 0.040, 0.010), vec3(0.042, 0.068, 0.018), mid * 0.6 + tuft * 0.4);
                   g = mix(g, vec3(0.082, 0.080, 0.036), smoothstep(0.60, 0.92, big * 0.65 + mid * 0.35) * 0.55);
                   g *= mix(0.82, 0.30 + 1.05 * blade, 0.15 + 0.85 * fade); gGr = blade * fade; diffuseColor.rgb = g; }`)
-;
+            .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * lampLight(vGroundW.xz);');
     };
     m.customProgramCacheKey = () => (mask ? 'lawn-mask' : 'lawn');
     return m;
@@ -90,7 +91,7 @@ export function makeLawnMaterial(offset = -2, mask = null) {
  */
 export function addGroundDetail(mat, asphalt = 0, { tile = 0, core = false, scan = false, water = null } = {}) {
     mat.onBeforeCompile = (sh) => {
-        if (water) Object.assign(sh.uniforms, water);
+        Object.assign(sh.uniforms, surfaceUniforms, water || {});
         sh.vertexShader = 'varying vec3 vGroundW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vGroundW = (modelMatrix * vec4(transformed, 1.0)).xyz;' + (tile ? `
 #ifdef USE_MAP
  vMapUv = vGroundW.xz / ${tile.toFixed(2)};
@@ -104,7 +105,7 @@ export function addGroundDetail(mat, asphalt = 0, { tile = 0, core = false, scan
         sh.fragmentShader = `varying vec3 vGroundW;
             float gh(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
             float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(gh(i), gh(i+vec2(1,0)), f.x), mix(gh(i+vec2(0,1)), gh(i+vec2(1,1)), f.x), f.y); }
-            float gGrime;
+            float gGrime; ${LAMP_GLSL} ${core ? LAWN_GLSL : ''}
             ${water ? 'uniform sampler2D uWaterMap; uniform float uWaterOn;' : ''}
             ` + sh.fragmentShader
             .replace('#include <map_fragment>', `#include <map_fragment>
@@ -128,9 +129,11 @@ export function addGroundDetail(mat, asphalt = 0, { tile = 0, core = false, scan
                     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.03, 1.0, 0.96), smoothstep(0.35, 0.75, macro));
                     diffuseColor.rgb *= 1.0 - stain * 0.30;
                     ${asphalt ? `vec2 cell = floor(gp / vec2(7.0, 5.0)); float patchy = step(0.90, gh(cell + 5.0)); diffuseColor.rgb *= 1.0 - patchy * 0.22; diffuseColor.rgb *= mix(0.95, 0.80 + 0.42 * gn(gp * 52.0) * gn(gp * 23.0 + 4.0) + 0.10 * gn(gp * 90.0), clamp(1.4 - length(fwidth(gp)) * 45.0, 0.0, 1.0));` : ''}
+                    ${core ? `{ float lw = lawnMask(gp, gn(gp * 1.3)); if (lw > 0.01) { float fd = exp(-length(vViewPosition) * 0.045), big = gn(gp * 0.09), md = gn(gp * 0.8 + 7.0), tf = gn(gp * 5.5), bl = gn(gp * 47.0) * 0.6 + gn(gp * mat2(0.8, -0.6, 0.6, 0.8) * 21.0 + 3.0) * 0.4; vec3 g = mix(vec3(0.022, 0.044, 0.011), vec3(0.048, 0.076, 0.020), md * 0.6 + tf * 0.4); g = mix(g, vec3(0.090, 0.086, 0.040), smoothstep(0.60, 0.92, big * 0.65 + md * 0.35) * 0.55); diffuseColor.rgb = mix(diffuseColor.rgb, g * mix(0.86, 0.34 + 1.05 * bl, 0.15 + 0.85 * fd), lw); } }` : ''}
                 }`)
             .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-                roughnessFactor = clamp(roughnessFactor * mix(0.86, 1.10, gn(vGroundW.xz * 0.7)) - gGrime * 0.16, 0.05, 1.0);`);
+                roughnessFactor = clamp(roughnessFactor * mix(0.86, 1.10, gn(vGroundW.xz * 0.7)) - gGrime * 0.16, 0.05, 1.0);`)
+            .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * lampLight(vGroundW.xz);');
     };
     mat.customProgramCacheKey = () => `ground-${asphalt}-${tile}-${core ? 1 : 0}-${scan ? 1 : 0}-${water ? 1 : 0}`;
     return mat;

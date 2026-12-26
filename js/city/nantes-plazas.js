@@ -309,11 +309,11 @@ export function buildNantesPlazas(root, getTerrainY) {
         stone: new THREE.MeshStandardMaterial({ color: '#c7bfb0', roughness: 0.84 }),
         hedge: new THREE.MeshStandardMaterial({ color: '#2d5a2e', roughness: 0.88 }),
         sandPath: new THREE.MeshStandardMaterial({ color: '#d5c7a8', roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -3 }),
-        lawn: new THREE.MeshStandardMaterial({ color: '#39693b', roughness: 0.90, polygonOffset: true, polygonOffsetFactor: -2 }),
         gold: new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.3, metalness: 0.75 }),
         glassWhite: new THREE.MeshStandardMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.44, roughness: 0.1, metalness: 0.55 }),
         whiteIron: new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.45, metalness: 0.45 })
     };
+    { const a = getPaving('asphalt'); mats.sandPath.map = a.map; mats.sandPath.bumpMap = a.bumpMap; mats.sandPath.color.set('#c9b592'); addGroundDetail(mats.sandPath, 0, { tile: a.tile }); }
     Object.values(mats).forEach(m => { if (!m.transparent) setupMaterialForCsm(m); });
 
     const mkDiscMat = (mode) => {
@@ -403,13 +403,8 @@ export function buildNantesPlazas(root, getTerrainY) {
 
     // 5. MIROIR D'EAU & ESPLANADE DU CHÂTEAU (564, -338) — Iconic Reflective Granite Sheet + Water Mists + Lawn
     {
-        const cx = 564.0, cz = -338.0;
+        const cx = 541.0, cz = -338.0; // à l'ouest des douves
         const gy = getTerrainY(cx, cz);
-        const lawnGeo = makeMntConformingRectGeo(cx, cz, 44, 58, 8, 10, getTerrainY, -0.03);
-        const lawn = new THREE.Mesh(lawnGeo, mats.lawn);
-        lawn.position.set(cx, 0, cz);
-        lawn.receiveShadow = true;
-        _plazaGroup.add(lawn);
 
         const graniteRimMat = new THREE.MeshStandardMaterial({ color: '#6b7280', roughness: 0.72, metalness: 0.08 });
         setupMaterialForCsm(graniteRimMat);
@@ -491,13 +486,10 @@ export function buildNantesPlazas(root, getTerrainY) {
 
         // Square Feydeau / Cours Franklin-Roosevelt Promenade Lawn + Gravel Promenade
         const feyX = 220.0, feyZ = 32.0;
-        const feyLawn = new THREE.Mesh(makeMntConformingRectGeo(feyX, feyZ, 125, 42, 10, 6, getTerrainY, -0.03), mats.lawn);
-        feyLawn.position.set(feyX, 0, feyZ);
-        feyLawn.receiveShadow = true;
-        const feyPath = new THREE.Mesh(makeMntConformingRectGeo(feyX, feyZ, 125, 10, 10, 2, getTerrainY, -0.01), mats.sandPath);
+        const feyPath = new THREE.Mesh(makeMntConformingRectGeo(feyX, feyZ, 125, 10, 30, 4, getTerrainY, 0.015), mats.sandPath);
         feyPath.position.set(feyX, 0, feyZ);
         feyPath.receiveShadow = true;
-        _plazaGroup.add(feyLawn, feyPath);
+        _plazaGroup.add(feyPath);
     }
 
     // 7. JARDIN DES PLANTES (1165, -690) — Gravel Winding Walks + Oval Fountain Pond + Palm Conservatory + Botanical Flowerbeds

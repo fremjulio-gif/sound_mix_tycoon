@@ -2619,6 +2619,13 @@ function initBedroomScene() {
                             vec3 groundHaze = mix(vec3(0.28, 0.32, 0.40), vec3(0.08, 0.10, 0.16), uNight);
                             col = mix(col, groundHaze, smoothstep(-0.02, -0.35, elev));
                         }
+                        // Ville : crêtes boisées et faubourgs à l'horizon, au lieu d'un bord de carte vide
+                        if (uCitySky > 0.5 && elev < 0.06) {
+                            float a1 = az * 9.0, far = 0.010 + 0.034 * fbm(vec2(a1, 2.0)), near = 0.002 + 0.022 * fbm(vec2(a1 * 2.6, 8.0)) + 0.0022 * noise(vec2(az * 210.0, 4.0));
+                            vec3 base = col;
+                            col = mix(col, base * vec3(0.76, 0.82, 0.90), 1.0 - smoothstep(far - 0.0012, far + 0.0012, elev));
+                            col = mix(col, base * vec3(0.55, 0.64, 0.68), 1.0 - smoothstep(near - 0.0010, near + 0.0010, elev));
+                        }
 
                         if (uDisplayRef > 0.5) col = pow(max(col, 0.0), vec3(2.2)) * 1.15;
                         gl_FragColor = vec4(col, 1.0);
