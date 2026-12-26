@@ -2,7 +2,7 @@ import { THREE } from '../core/libs.js';
 import { tickJuice } from '../core/juice.js';
 import { makeBeamMaterial } from '../core/cine-pipeline.js';
 import { getCanvasDpr } from '../core/quality.js';
-import { buildCarBody, buildCarGlass, buildCarRoof, buildWheel } from './car-geometry.js';
+import { buildPlayerCar } from './player-car.js';
 import {
     getCityGroundHeight,
     forceStreamTilesAt,
@@ -792,62 +792,11 @@ function ensureTeaserDom() {
 
 function buildTeaserHeroCar(scene) {
     if (_state.heroCar) return _state.heroCar;
-    const car = new THREE.Group();
+    const pc = buildPlayerCar(), car = pc.grp;
     car.name = 'TeaserHeroCar';
     car.visible = false;
-
-    const bodyMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.22, metalness: 0.78 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.08, metalness: 0.90 });
-    const wheelMat = new THREE.MeshStandardMaterial({ color: '#09090b', roughness: 0.85 });
-    const headMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
-    const tailMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
-    const flameMat = new THREE.MeshBasicMaterial({
-        color: '#38bdf8',
-        transparent: true,
-        opacity: 0.78,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false
-    });
-
-    const chassis = new THREE.Mesh(buildCarBody('coupe'), bodyMat);
-    const cabin = new THREE.Mesh(buildCarGlass('coupe'), glassMat);
-    const roof = new THREE.Mesh(buildCarRoof('coupe'), bodyMat);
-    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.06, 0.34), bodyMat);
-    spoiler.position.set(0, 1.02, -1.98);
-    [-0.62, 0.62].forEach((x) => {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.16), bodyMat);
-        leg.position.set(x, 0.92, -1.95);
-        car.add(leg);
-    });
-    wheelMat.vertexColors = true;
-    wheelMat.color.set('#ffffff');
-    const wGeo = buildWheel(0.34, 0.26, 7);
-    [[-0.84, 1.34], [0.84, 1.34], [-0.86, -1.34], [0.86, -1.34]].forEach(([wx, wz]) => {
-        const w = new THREE.Mesh(wGeo, wheelMat); w.position.set(wx, 0.34, wz);
-        car.add(w);
-    });
-
-    [-0.64, 0.64].forEach((lx) => {
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.08), headMat);
-        hl.position.set(lx * 0.94, 0.52, 1.99);
-        hl.rotation.y = Math.sign(lx) * 0.35;
-        car.add(hl);
-    });
-    const tailStrip = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.07, 0.08), tailMat);
-    tailStrip.position.set(0, 0.68, -2.12);
-
-    const flameGeo = new THREE.ConeGeometry(0.16, 1.35, 10);
-    flameGeo.rotateX(-Math.PI * 0.5);
-    const flames = [-0.46, 0.46].map((fx) => {
-        const fl = new THREE.Mesh(flameGeo, flameMat);
-        fl.position.set(fx, 0.34, -2.88);
-        car.add(fl);
-        return fl;
-    });
-
-    car.add(chassis, cabin, roof, spoiler, tailStrip);
     scene.add(car);
-    _state.heroCar = { grp: car, flames };
+    _state.heroCar = { grp: car, pc };
     return _state.heroCar;
 }
 
@@ -1526,8 +1475,9 @@ function positionHeroCar(cx, cz, yaw, t) {
     const gy = getCityGroundHeight(cx, cz);
     hc.grp.position.set(cx, gy + 0.02, cz);
     hc.grp.rotation.set(0, yaw, 0);
-    const pulse = 0.85 + Math.sin(t * 36) * 0.28;
-    hc.flames.forEach((f) => f.scale.set(1, 1, pulse));
+    hc.pc.wheels.forEach((w) => { w.rotation.x = t * 95; });
+    hc.pc.setLights(0, false);
+    hc.pc.setBoost(true, t);
 }
 
 function evaluateTeaserFrame(t) {

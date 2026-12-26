@@ -3,7 +3,7 @@ import { CITY_BOUNDS, getCityColliders, getCityGroundHeight, getCityWeatherState
 import { makeBeamMaterial } from '../core/cine-pipeline.js';
 import { applyShake, emit, shake, tickJuice, tickParticles } from '../core/juice.js';
 import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
-import { buildCarBody, buildCarGlass, buildCarRoof, buildWheel } from './car-geometry.js';
+import { buildPlayerCar } from './player-car.js';
 import { liftAboveTram, pushOutOfTrams } from './tram.js';
 import { pushOutOfParked } from './vehicles.js';
 import { getRenderDpr } from '../core/quality.js';
@@ -76,7 +76,7 @@ let _avatarMesh = null;
 let _avatarSignature = '';
 const _rigs = { scooter: null, bike: null, car: null };
 const _spinWheels = [];
-let _carBrakeMat = null;
+let _playerCar = null, _carSteer = 0;
 let _headlightPoint = null;
 let _headlightConeMat = null;
 
@@ -96,7 +96,6 @@ let _camOrbitYaw = 0;
 let _dragOrbitPtr = null;
 let _dragLastX = 0;
 let _lastFrameMs = 0;
-let _carHeadMat = null;
 const _feel = { slip: 0, roll: 0, pitch: 0, lean: 0, prevSpeed: 0, blocked: false, acc: 0 };
 let _listenersBound = false;
 
@@ -210,37 +209,9 @@ function buildVehicleRigs(root) {
     _rigs.bike = bk;
 
     // 3. SUPERCAR COUPE 42E RIG
-    const car = new THREE.Group();
-    const bodyMat = new THREE.MeshPhysicalMaterial({ color: '#141a2b', roughness: 0.34, metalness: 0.7, clearcoat: 1, clearcoatRoughness: 0.06 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: '#0b172a', roughness: 0.08, metalness: 0.65, transparent: true, opacity: 0.82 });
-    const wheelMat = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.4, metalness: 0.45 });
-    [bodyMat, glassMat, wheelMat].forEach((m) => setupMaterialForCsm(m));
-    const chassis = new THREE.Mesh(buildCarBody('coupe'), bodyMat);
-    const cabin = new THREE.Mesh(buildCarGlass('coupe'), glassMat);
-    const roof = new THREE.Mesh(buildCarRoof('coupe'), bodyMat);
-    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.06, 0.34), bodyMat);
-    spoiler.position.set(0, 1.02, -1.98);
-    const spoilerLegs = [-0.62, 0.62].map((x) => { const l = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.16), bodyMat); l.position.set(x, 0.92, -1.95); return l; });
-    const underNeon = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.03, 1.7), neonGold);
-    underNeon.position.set(0, 0.15, 0);
-
-    // Headlights (+Z front) & Brake lights (-Z rear)
-    const headMat = _carHeadMat = new THREE.MeshBasicMaterial({ color: '#f0f9ff' });
-    const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.10, 0.06), headMat); hlL.position.set(-0.60, 0.52, 1.99); hlL.rotation.y = -0.35;
-    const hlR = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.10, 0.06), headMat); hlR.position.set(0.60, 0.52, 1.99); hlR.rotation.y = 0.35;
-    _carBrakeMat = new THREE.MeshBasicMaterial({ color: '#e11d48' });
-    const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.06), _carBrakeMat); tlL.position.set(-0.54, 0.68, -2.13);
-    const tlR = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.06), _carBrakeMat); tlR.position.set(0.54, 0.68, -2.13);
-
-    const wCarGeo = buildWheel(0.34, 0.26, 7);
-    [[-0.84, 0.34, 1.34], [0.84, 0.34, 1.34], [-0.86, 0.34, -1.34], [0.86, 0.34, -1.34]].forEach(([wx, wy, wz]) => {
-        const w = new THREE.Mesh(wCarGeo, wheelMat);
-        w.position.set(wx, wy, wz);
-        _spinWheels.push(w);
-        car.add(w);
-    });
-    [chassis, cabin, roof, spoiler].forEach((m) => { m.castShadow = true; m.receiveShadow = true; });
-    car.add(chassis, cabin, roof, spoiler, ...spoilerLegs, underNeon, hlL, hlR, tlL, tlR);
+    _playerCar = buildPlayerCar();
+    const car = _playerCar.grp;
+    _spinWheels.push(..._playerCar.wheels);
 
     // Dynamic vehicle headlights & additive road projection cone (+Z forward)
     _headlightConeMat = makeBeamMaterial('#fff0c4', 0);
@@ -248,9 +219,9 @@ function buildVehicleRigs(root) {
     beamGeo.translate(0, -6.5, 0);
     beamGeo.rotateX(-Math.PI * 0.485);
     const beamL = new THREE.Mesh(beamGeo, _headlightConeMat);
-    beamL.position.set(-0.68, 0.52, 2.08);
+    beamL.position.set(-0.64, 0.58, 2.24);
     const beamR = new THREE.Mesh(beamGeo, _headlightConeMat);
-    beamR.position.set(0.68, 0.52, 2.08);
+    beamR.position.set(0.64, 0.58, 2.24);
     car.add(beamL, beamR);
 
     car.visible = false;
@@ -741,13 +712,16 @@ export function tickCityLocomotion(tSec) {
     for (let i = 0; i < _spinWheels.length; i++) {
         _spinWheels[i].rotation.x += wheelSpin;
     }
-    if (_carBrakeMat) {
-        _carBrakeMat.color.set((throttle < 0 || (_keys.back && canDrive)) ? '#ff1f3a' : '#881322').multiplyScalar((throttle < 0 || (_keys.back && canDrive)) ? 3.6 : 1 + (1 - getDayWeights(getCityWeatherState().hour).day) * 1.1);
+    if (_playerCar && _pose.vehicle === 'car') {
+        const braking = (throttle < 0 || _keys.back) && canDrive;
+        _playerCar.setLights(1 - getDayWeights(getCityWeatherState().hour).day, braking);
+        _carSteer += (steer * 0.42 * (1 - 0.55 * Math.min(1, Math.abs(_pose.speed) / spec.maxSpeed)) - _carSteer) * (1 - Math.exp(-9 * dt));
+        _playerCar.setSteer(_carSteer);
+        _playerCar.setBoost(boosting && Math.abs(_pose.speed) > 4, tSec);
     }
     if (_headlightPoint && _headlightConeMat) {
         const hrNow = getCityWeatherState().hour;
         const lit = 1 - getDayWeights(hrNow).day;
-        if (_carHeadMat) _carHeadMat.color.set('#eaf4ff').multiplyScalar(0.9 + lit * 4.5);
         const lightsOn = (_pose.vehicle !== 'foot') && (hrNow >= 17.0 || hrNow < 7.5);
         _headlightPoint.intensity = lightsOn ? (hrNow >= 20.0 || hrNow < 6.5 ? 26 : 14) * (1 - 0.55 * getCityWeatherState().rain) : 0;
         _headlightConeMat.opacity = lightsOn && _pose.vehicle === 'car' ? (hrNow >= 20.0 || hrNow < 6.5 ? 0.42 : 0.16) : 0;
