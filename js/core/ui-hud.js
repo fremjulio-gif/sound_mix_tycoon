@@ -1,3 +1,4 @@
+import { notify } from './notify.js';
 import { THREE } from './libs.js';
 import { getCineTarget } from './cine-pipeline.js';
 
@@ -5,17 +6,6 @@ import { getCineTarget } from './cine-pipeline.js';
     // ==========================================
     // GESTION DE L'ÉCRAN DE CHARGEMENT
     // ==========================================
-    // Assure que le popup d'achievement n'est pas enfermé dans le loader (qui devient display:none)
-function relocateAchievementPopup(){
-        try {
-            const popup = document.getElementById('achievement-popup');
-            if (popup && popup.parentElement && popup.parentElement.id === 'studio-loader') {
-                // Place en dernier enfant de body pour qu'il reste visible même quand le loader est masqué
-                document.body.appendChild(popup);
-            }
-        } catch (err) { console.warn('Relocate achievement popup failed', err); }
-}
-
     // Phrases d'immersion cinéma studio
     const loadingPhrases = [
         "Mise sous tension des moniteurs…",
@@ -91,7 +81,6 @@ function relocateAchievementPopup(){
     }
 
 function initLoader() {
-    relocateAchievementPopup();
     if (document.readyState === 'complete') simulateLoading();
     else window.addEventListener('load', simulateLoading);
 }
@@ -625,26 +614,11 @@ function triggerLevelUp(oldLevel, newLevel, isRankUp = false, rankData = null) {
     playLevelUpSound(); 
     setTimeout(playLevelUpSound, 200); 
 
-    const toast = document.createElement('div');
-    toast.className = 'level-up-toast juicy-level-up';
-    
-    const titleText = isRankUp ? "NOUVELLE LIGUE !" : "CENTAINE ATTEINTE !";
-    const subText = isRankUp 
-        ? `Tu passes dans la cour des grands : ${rank.name}` 
-        : `Tu as franchi le cap du niveau ${newLevel} !`;
-
-    toast.innerHTML = `
-        <div class="text-6xl mb-4 drop-shadow-lg">${isRankUp ? '👑' : '⭐'}</div>
-        <h2 class="text-4xl mb-1">${titleText}</h2>
-        <p class="text-sm font-bold uppercase tracking-widest opacity-80 mb-6">${subText}</p>
-        <div class="bg-black/10 rounded-2xl p-5 border border-white/20 mb-8">
-            <p class="text-[10px] font-bold uppercase tracking-widest text-black/60 mb-1">Statut actuel</p>
-            <p class="text-xl font-black uppercase tracking-tight" style="color: ${rank.glowColor || '#fff'}">${rank.name}</p>
-            <p class="text-[11px] mt-1 font-medium opacity-90">"${rank.perk}"</p>
-        </div>
-        <button onclick="this.parentElement.remove()" class="w-full bg-black text-white py-4 rounded-2xl font-bold tracking-widest hover:scale-105 active:scale-95 transition-transform uppercase text-xs">C'est le moment de percer !</button>
-    `;
-    document.body.appendChild(toast);
+    notify({
+        type: 'level', icon: isRankUp ? '👑' : '⭐',
+        title: isRankUp ? `Nouvelle ligue : ${rank.name}` : `Niveau ${newLevel} atteint`,
+        msg: isRankUp ? rank.perk : `Statut actuel : ${rank.name}. ${rank.perk}`
+    });
 }
 
 // --- 3. NOUVELLE CÉLÉBRATION DE LIGUE ---
@@ -654,21 +628,7 @@ function triggerRankUp(oldRank, newRank) {
     playLevelUpSound(); // Son de Level Up
     setTimeout(playLevelUpSound, 200); // Double-tone pour l'impact
 
-    const toast = document.createElement('div');
-    toast.className = 'level-up-toast juicy-level-up'; // Réutilise le style de base, peut être customisé
-    
-    toast.innerHTML = `
-        <div class="text-6xl mb-4 drop-shadow-lg">👑</div>
-        <h2 class="text-4xl mb-1">NOUVELLE LIGUE ATTEINTE !</h2>
-        <p class="text-sm font-bold uppercase tracking-widest opacity-80 mb-6">Tu es passé de ${oldRank ? oldRank.name : 'Inconnu'} à</p>
-        <div class="bg-black/10 rounded-2xl p-5 border border-white/20 mb-8">
-            <p class="text-[10px] font-bold uppercase tracking-widest text-black/60 mb-1">Ton nouveau statut</p>
-            <p class="text-xl font-black uppercase tracking-tight" style="color: ${newRank.glowColor}; text-shadow: 0 0 10px ${newRank.glowColor}55;">${newRank.name}</p>
-            <p class="text-[11px] mt-1 font-medium opacity-90">"${newRank.perk}"</p>
-        </div>
-        <button onclick="this.parentElement.remove()" class="w-full bg-black text-white py-4 rounded-2xl font-bold tracking-widest hover:scale-105 active:scale-95 transition-transform uppercase text-xs">La légende continue !</button>
-    `;
-    document.body.appendChild(toast);
+    notify({ type: 'level', icon: '👑', title: `Nouvelle ligue : ${newRank.name}`, msg: `${oldRank ? `Tu quittes ${oldRank.name}. ` : ''}${newRank.perk}` });
 }
 
 
@@ -1258,7 +1218,6 @@ function initTooltipListeners() {
         }
 
         globalThis.achievementQueue = [];
-        globalThis.isAchievementShowing = false;
 
         function unlockAchievement(title, desc, icon = '🏆') {
             achievementQueue.push({ title, desc, icon });
@@ -1266,30 +1225,11 @@ function initTooltipListeners() {
         }
 
         function processAchievementQueue() {
-            if (isAchievementShowing || achievementQueue.length === 0) return;
-            isAchievementShowing = true;
-            const data = achievementQueue.shift();
-            const popup = document.getElementById('achievement-popup');
-            if (!popup) { isAchievementShowing = false; return; }
-            
-            document.getElementById('achievement-icon').innerText = data.icon;
-            document.getElementById('achievement-title').innerText = data.title;
-            document.getElementById('achievement-desc').innerText = data.desc;
-
-            // Apparition (Slide down)
-            popup.style.top = '24px';
-            popup.classList.add('animate-achievement');
-            playSuccess();
-
-            setTimeout(() => {
-                // Disparition (Slide up)
-                popup.style.top = '-150px';
-                popup.classList.remove('animate-achievement');
-                setTimeout(() => {
-                    isAchievementShowing = false;
-                    processAchievementQueue();
-                }, 600); // Délai de transition
-            }, 5000);
+            while (achievementQueue.length) {
+                const a = achievementQueue.shift();
+                notify({ type: 'achievement', icon: a.icon || '🏆', title: `Succès : ${a.title}`, msg: a.desc || '' });
+                playSuccess();
+            }
         }
 
         function checkAchievement(id, condition) {
@@ -3595,161 +3535,10 @@ globalThis.activeAchievementFilter = 'all';
         // ==========================================
         // 21. TOASTS
         // ==========================================
-        globalThis.activeToasts = 0;
-        const MAX_TOASTS = 3;
-
-        function showToast(msg, type = 'info', onClick = null, priority = 1) {
-             if (window.isBooting) return; // Si la session charge, on bloque 
-             if (typeof playUIAudio === 'function') playUIAudio('toast', 0.7);
-            const zone = document.getElementById('toast-zone');
-            if (!zone) return;
-            
-            // Fix UI Mobile & Desktop : Anti-Spam (On ne duplique pas les toasts identiques)
-            for (let child of zone.children) {
-                const childText = type === 'review' ? child.innerHTML : child.innerText;
-                if (childText === msg && child.dataset.toastType === type && !child.classList.contains('leaving')) {
-                    child.style.transform = 'scale(1.05)';
-                    child.style.filter = 'brightness(1.5)';
-                    setTimeout(() => {
-                        if (child.parentElement) {
-                            child.style.transform = 'translateX(0) scale(1)';
-                            child.style.filter = 'brightness(1)';
-                        }
-                    }, 150);
-                    
-                    if (child.hideTimer) clearTimeout(child.hideTimer);
-                    child.hideTimer = setTimeout(() => { 
-                        if (child.parentElement) { 
-                            child.classList.add('leaving');
-                            child.style.opacity = '0'; 
-                            child.style.transition = 'opacity 0.4s'; 
-                            setTimeout(() => { 
-                                if (child.parentElement) child.remove(); 
-                                updateToastStack();
-                            }, 400); 
-                        } 
-                    }, 4000);
-                    return;
-                }
-            }
-            const t = document.createElement('div');
-            let colorClass = "bg-black/90 border-gray-700 text-gray-100";
-            if (type === 'success') colorClass = "bg-[#022c22] border-[var(--retro-green)] text-emerald-100 shadow-[0_0_15px_rgba(52,211,153,0.3)]";
-            if (type === 'error')   colorClass = "bg-[#4c0519] border-[var(--retro-red)] text-rose-100 shadow-[0_0_15px_rgba(251,113,133,0.3)]";
-            if (type === 'info')    colorClass = "bg-[#1e1b4b] border-[var(--accent)] text-indigo-100 shadow-[0_0_15px_rgba(129,140,248,0.3)]";
-            if (type === 'discreet') colorClass = "bg-black/30 border-white/5 text-gray-500 shadow-none !py-2 !text-[9px]";
-            
-            if (type === 'review') {
-                colorClass = "bg-[#0a0a0a]/95 border-gray-700 text-gray-100 shadow-[0_0_30px_rgba(0,0,0,0.8)] !p-0 overflow-hidden";
-                t.className = `toast w-full max-w-[90%] md:max-w-md text-sm p-0 rounded-lg border font-retro backdrop-blur-xl ${colorClass} ${onClick ? 'cursor-pointer' : ''}`;
-                t.innerHTML = msg;
-            } else {
-                t.className = `toast px-6 py-4 w-full rounded-lg border text-xs font-retro tracking-widest uppercase backdrop-blur-md ${colorClass} whitespace-pre-line leading-relaxed ${onClick ? 'cursor-pointer' : ''}`;
-                t.innerText = msg;
-            }
-            t.dataset.toastType = type;
-
-            // Mobile uniquement (portrait & paysage) : limite stricte à 1 toast simultané (+1 si review) pour ne jamais encombrer l'écran
-            const isMobileToastViewport = (window.innerWidth <= 767) || (window.innerWidth <= 940 && window.innerHeight <= 500);
-            if (isMobileToastViewport) {
-                const maxMobileToasts = (type === 'review') ? 1 : 2;
-                const existing = Array.from(zone.children).filter(el => !el.classList.contains('leaving'));
-                while (existing.length >= maxMobileToasts) {
-                    const oldest = existing.shift();
-                    if (oldest && oldest.parentElement) {
-                        if (oldest.hideTimer) clearTimeout(oldest.hideTimer);
-                        oldest.remove();
-                    }
-                }
-            }
-
-            zone.appendChild(t);
-            
-            updateToastStack();
-
-            const addSwipe = () => {
-                let isDragging = false;
-                let startX = 0;
-                let currentDelta = 0;
-
-                t.style.touchAction = 'pan-y'; 
-                t.style.userSelect = 'none';  
-                t.style.webkitUserSelect = 'none';
-
-                t.addEventListener('pointerdown', (e) => {
-                    isDragging = true;
-                    startX = e.clientX;
-                    currentDelta = 0;
-                    
-                    try { t.setPointerCapture(e.pointerId); } catch(err){}
-                    
-                    t.style.transition = 'none';
-                    t.style.animation = 'none'; 
-                });
-
-                t.addEventListener('pointermove', (e) => {
-                    if (!isDragging) return;
-                    currentDelta = e.clientX - startX;
-                    if (Math.abs(currentDelta) > 6) {
-                        t.style.transform = `translateX(${currentDelta}px)`;
-                        t.style.opacity = Math.max(0, 1 - Math.abs(currentDelta) / 200);
-                    }
-                });
-
-                const onEnd = (e) => {
-                    if (!isDragging) return;
-                    isDragging = false;
-                    try { t.releasePointerCapture(e.pointerId); } catch(err){}
-                    
-                    t.style.transition = 'transform 0.3s cubic-bezier(0.25, 1, 0.5, 1), opacity 0.3s ease';
-
-                    if (Math.abs(currentDelta) < 6) {
-                        if (onClick) onClick();
-                        // Sur mobile, un tap ferme instantanément la notif pour dégager la vue
-                        if (onClick || isMobileToastViewport) {
-                            t.classList.add('leaving');
-                            t.style.opacity = '0';
-                            setTimeout(() => { if (t.parentElement) t.remove(); updateToastStack(); }, 180);
-                            return;
-                        }
-                    }
-
-                    if (Math.abs(currentDelta) > 65) {
-                        const direction = currentDelta > 0 ? '100vw' : '-100vw';
-                        t.classList.add('leaving');
-                        t.style.transform = `translateX(${direction})`;
-                        t.style.opacity = '0';
-                        setTimeout(() => { 
-                            if (t.parentElement) t.remove(); 
-                            updateToastStack();
-                        }, 300);
-                    } else {
-                        t.style.transform = 'translateX(0)';
-                        t.style.opacity = '1';
-                        updateToastStack();
-                    }
-                };
-
-                t.addEventListener('pointerup', onEnd);
-                t.addEventListener('pointercancel', onEnd);
-            };
-            
-            addSwipe();
-
-            const autoHideMs = isMobileToastViewport ? (type === 'review' ? 4200 : 3000) : 4000;
-            t.hideTimer = setTimeout(() => { 
-                if (t.parentElement) { 
-                    t.classList.add('leaving');
-                    t.style.opacity = '0'; 
-                    t.style.transition = 'opacity 0.4s'; 
-                    setTimeout(() => { 
-                        if (t.parentElement) t.remove(); 
-                        updateToastStack();
-                    }, 400); 
-                } 
-            }, autoHideMs);
+        // Point d'entrée historique : l'affichage est géré par notify.js
+        function showToast(msg, type = 'info', onClick = null) {
+            notify({ msg, type: type === 'review' ? 'info' : type, html: type === 'review', onClick: typeof onClick === 'function' ? onClick : null });
         }
-
 
     // ==========================================
         // GESTION DU ZOOM (MÉTHODE BLINDÉE GLOBALE)
@@ -3905,71 +3694,10 @@ function calculateMaxRep(rank) {
 }
 
 
-function updateToastStack() {
-    const zone = document.getElementById('toast-zone');
-    if (!zone) return;
-    const toasts = Array.from(zone.children).filter(el => !el.classList.contains('leaving'));
-    const count = toasts.length;
-
-    if (count <= 2) {
-        zone.style.height = 'auto';
-        zone.style.position = '';
-        toasts.forEach(t => {
-            t.style.position = '';
-            t.style.left = '';
-            t.style.top = '';
-            t.style.width = '';
-            t.style.transform = '';
-            t.style.zIndex = '';
-            t.style.opacity = '';
-            t.style.pointerEvents = 'auto';
-            t.style.transition = 'all 0.3s ease';
-        });
-    } else {
-        // Conserve position: fixed (déjà un containing block pour les toasts absolus, ne casse jamais le positionnement!)
-        zone.style.position = '';
-        let maxHeight = 60;
-        toasts.forEach((t, i) => {
-            t.style.position = 'absolute';
-            t.style.left = '0';
-            t.style.top = '0';
-            t.style.width = '100%';
-            t.style.transition = 'transform 0.3s cubic-bezier(0.25, 1, 0.5, 1), opacity 0.3s ease, z-index 0.3s ease';
-            
-            const reverseIdx = count - 1 - i;
-            maxHeight = Math.max(maxHeight, t.offsetHeight || 60);
-
-            if (reverseIdx === 0) {
-                t.style.transform = 'translateY(0) scale(1)';
-                t.style.zIndex = '100';
-                t.style.opacity = '1';
-                t.style.pointerEvents = 'auto';
-            } else if (reverseIdx === 1) {
-                t.style.transform = 'translateY(8px) scale(0.95)';
-                t.style.zIndex = '99';
-                t.style.opacity = '0.85';
-                t.style.pointerEvents = 'none';
-            } else if (reverseIdx === 2) {
-                t.style.transform = 'translateY(16px) scale(0.90)';
-                t.style.zIndex = '98';
-                t.style.opacity = '0.70';
-                t.style.pointerEvents = 'none';
-            } else {
-                t.style.transform = 'translateY(24px) scale(0.85)';
-                t.style.zIndex = (97 - reverseIdx).toString();
-                t.style.opacity = '0';
-                t.style.pointerEvents = 'none';
-            }
-        });
-        zone.style.height = (maxHeight + 24) + 'px';
-    }
-}
-
 window.calculateMaxRep = calculateMaxRep;
 window.playQTEGenrePreview = playQTEGenrePreview;
 window.stopQTEGenrePreview = stopQTEGenrePreview;
-window.updateToastStack = updateToastStack;
 
 // --- Global Bridge & ES Exports ---
-Object.assign(globalThis, { relocateAchievementPopup, loadingPhrases, simulateLoading, hideLoader, initLoader, computeIsMobileLayout, themesList, cycleTheme, updateThemeColors, animateHUDNumber, openAudioSettings, closeAudioSettings, updateMoodRingWidget, openAchievementsBoard, closeAchievementsBoard, PLAYER_RANKS, calculateLevelData, getRankContext, getCurrentRank, triggerLevelUp, triggerRankUp, ensureGlobalTooltip, toggleTooltip, showTooltip, hideTooltip, initTooltipListeners, sysCanvasUI, sysCtxUI, drawSysGraphUI, simulateVuMeter, normalizeAchievementState, getAchievementOrder, getNestedStateValue, escapeHTML, getInGameTimeLabel, stampAchievementUnlock, getAchievementProgress, getAchievementEntries, migrateCompletedAchievementProgress, getAchievementUnlockLabel, initAchievementsUI, switchSettingsPanel, setAchievementCategory, setAchievementFilter, refreshAchievementsPanel, renderAchievementsPanel, unlockAchievement, processAchievementQueue, checkAchievement, claimAchievementReward, initCinematicRain, stopCinematicRain, initCinematicsListeners, updateParallaxLoop, ESCAPE_QUOTES, getActivePlayerAvatar, startCinematicRandomLoop, ACHIEVEMENT_CATEGORIES, ACHIEVEMENT_FILTERS, ACHIEVEMENT_DETAILS, formatNum, getTotalMins, formatTimeLeft, spawnFloatingText, logMoney, spawnMoneyParticles, generateFanName, logFollower, getVpnCooldown, getDawCooldown, initUI, selectAvatar, attemptLogin, updateHUD, updateCooldownUIs, OS_APP_DEFAULTS, clampWindowToViewport, toggleMaximizeWindow, isWindowVisible, normalizeWindowZIndices, openApp, closeApp, bringToFront, updateTaskbar, realignWidgets, MAX_TOASTS, showToast, MIN_ZOOM, MAX_ZOOM, fireConfetti, calculateMaxRep, updateToastStack });
-export { relocateAchievementPopup, loadingPhrases, simulateLoading, hideLoader, initLoader, computeIsMobileLayout, themesList, cycleTheme, updateThemeColors, animateHUDNumber, openAudioSettings, closeAudioSettings, updateMoodRingWidget, openAchievementsBoard, closeAchievementsBoard, PLAYER_RANKS, calculateLevelData, getRankContext, getCurrentRank, triggerLevelUp, triggerRankUp, ensureGlobalTooltip, toggleTooltip, showTooltip, hideTooltip, initTooltipListeners, sysCanvasUI, sysCtxUI, drawSysGraphUI, simulateVuMeter, normalizeAchievementState, getAchievementOrder, getNestedStateValue, escapeHTML, getInGameTimeLabel, stampAchievementUnlock, getAchievementProgress, getAchievementEntries, migrateCompletedAchievementProgress, getAchievementUnlockLabel, initAchievementsUI, switchSettingsPanel, setAchievementCategory, setAchievementFilter, refreshAchievementsPanel, renderAchievementsPanel, unlockAchievement, processAchievementQueue, checkAchievement, claimAchievementReward, initCinematicRain, stopCinematicRain, initCinematicsListeners, updateParallaxLoop, ESCAPE_QUOTES, getActivePlayerAvatar, startCinematicRandomLoop, ACHIEVEMENT_CATEGORIES, ACHIEVEMENT_FILTERS, ACHIEVEMENT_DETAILS, formatNum, getTotalMins, formatTimeLeft, spawnFloatingText, logMoney, spawnMoneyParticles, generateFanName, logFollower, getVpnCooldown, getDawCooldown, initUI, selectAvatar, attemptLogin, updateHUD, updateCooldownUIs, OS_APP_DEFAULTS, clampWindowToViewport, toggleMaximizeWindow, isWindowVisible, normalizeWindowZIndices, openApp, closeApp, bringToFront, updateTaskbar, realignWidgets, MAX_TOASTS, showToast, MIN_ZOOM, MAX_ZOOM, fireConfetti, calculateMaxRep, updateToastStack };
+Object.assign(globalThis, { loadingPhrases, simulateLoading, hideLoader, initLoader, computeIsMobileLayout, themesList, cycleTheme, updateThemeColors, animateHUDNumber, openAudioSettings, closeAudioSettings, updateMoodRingWidget, openAchievementsBoard, closeAchievementsBoard, PLAYER_RANKS, calculateLevelData, getRankContext, getCurrentRank, triggerLevelUp, triggerRankUp, ensureGlobalTooltip, toggleTooltip, showTooltip, hideTooltip, initTooltipListeners, sysCanvasUI, sysCtxUI, drawSysGraphUI, simulateVuMeter, normalizeAchievementState, getAchievementOrder, getNestedStateValue, escapeHTML, getInGameTimeLabel, stampAchievementUnlock, getAchievementProgress, getAchievementEntries, migrateCompletedAchievementProgress, getAchievementUnlockLabel, initAchievementsUI, switchSettingsPanel, setAchievementCategory, setAchievementFilter, refreshAchievementsPanel, renderAchievementsPanel, unlockAchievement, processAchievementQueue, checkAchievement, claimAchievementReward, initCinematicRain, stopCinematicRain, initCinematicsListeners, updateParallaxLoop, ESCAPE_QUOTES, getActivePlayerAvatar, startCinematicRandomLoop, ACHIEVEMENT_CATEGORIES, ACHIEVEMENT_FILTERS, ACHIEVEMENT_DETAILS, formatNum, getTotalMins, formatTimeLeft, spawnFloatingText, logMoney, spawnMoneyParticles, generateFanName, logFollower, getVpnCooldown, getDawCooldown, initUI, selectAvatar, attemptLogin, updateHUD, updateCooldownUIs, OS_APP_DEFAULTS, clampWindowToViewport, toggleMaximizeWindow, isWindowVisible, normalizeWindowZIndices, openApp, closeApp, bringToFront, updateTaskbar, realignWidgets, showToast, MIN_ZOOM, MAX_ZOOM, fireConfetti, calculateMaxRep });
+export { loadingPhrases, simulateLoading, hideLoader, initLoader, computeIsMobileLayout, themesList, cycleTheme, updateThemeColors, animateHUDNumber, openAudioSettings, closeAudioSettings, updateMoodRingWidget, openAchievementsBoard, closeAchievementsBoard, PLAYER_RANKS, calculateLevelData, getRankContext, getCurrentRank, triggerLevelUp, triggerRankUp, ensureGlobalTooltip, toggleTooltip, showTooltip, hideTooltip, initTooltipListeners, sysCanvasUI, sysCtxUI, drawSysGraphUI, simulateVuMeter, normalizeAchievementState, getAchievementOrder, getNestedStateValue, escapeHTML, getInGameTimeLabel, stampAchievementUnlock, getAchievementProgress, getAchievementEntries, migrateCompletedAchievementProgress, getAchievementUnlockLabel, initAchievementsUI, switchSettingsPanel, setAchievementCategory, setAchievementFilter, refreshAchievementsPanel, renderAchievementsPanel, unlockAchievement, processAchievementQueue, checkAchievement, claimAchievementReward, initCinematicRain, stopCinematicRain, initCinematicsListeners, updateParallaxLoop, ESCAPE_QUOTES, getActivePlayerAvatar, startCinematicRandomLoop, ACHIEVEMENT_CATEGORIES, ACHIEVEMENT_FILTERS, ACHIEVEMENT_DETAILS, formatNum, getTotalMins, formatTimeLeft, spawnFloatingText, logMoney, spawnMoneyParticles, generateFanName, logFollower, getVpnCooldown, getDawCooldown, initUI, selectAvatar, attemptLogin, updateHUD, updateCooldownUIs, OS_APP_DEFAULTS, clampWindowToViewport, toggleMaximizeWindow, isWindowVisible, normalizeWindowZIndices, openApp, closeApp, bringToFront, updateTaskbar, realignWidgets, showToast, MIN_ZOOM, MAX_ZOOM, fireConfetti, calculateMaxRep };

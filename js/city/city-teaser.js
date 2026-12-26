@@ -1639,9 +1639,9 @@ function evaluateTeaserFrame(t) {
         isCity = true;
         const u = clamp01((t - 6.8) / 2.8);
         const e = easeInCubic(u) * 0.35 + u * 0.65;
-        const carX = 92.0 - e * 10.0;
-        const carZ = -330.0 - e * 130.0;
-        const yaw = Math.atan2(-10.0, -130.0);
+        const carX = 102.0 - e * 25.7; // dans l'axe de la chaussée réelle
+        const carZ = -341.0 - e * 130.0;
+        const yaw = Math.atan2(-25.7, -130.0);
         positionHeroCar(carX, carZ, yaw, t);
 
         const gCar = getCityGroundHeight(carX, carZ);

@@ -4,6 +4,7 @@ import { makeBeamMaterial } from '../core/cine-pipeline.js';
 import { applyShake, emit, shake, tickJuice, tickParticles } from '../core/juice.js';
 import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
 import { buildCarBody, buildCarGlass, buildCarRoof, buildWheel } from './car-geometry.js';
+import { liftAboveTram, pushOutOfTrams } from './tram.js';
 import { pushOutOfParked } from './vehicles.js';
 import { getRenderDpr } from '../core/quality.js';
 import { constrainToBridgeDeck } from './nantes-monuments.js';
@@ -357,6 +358,21 @@ function closestPointOnFlatPoly(px, pz, p) {
     return { qx: bestX, qz: bestZ, d2: bestD2 };
 }
 
+let _camClear = 1;
+/** Part du segment joueur -> caméra libre de tout mur (1 = dégagé) : la caméra n'entre plus dans les immeubles. */
+function clearSight(px, pz, cx, cz) {
+    let best = 1; const dx = cx - px, dz = cz - pz, x0 = Math.min(px, cx), x1 = Math.max(px, cx), z0 = Math.min(pz, cz), z1 = Math.max(pz, cz);
+    for (const c of getCityColliders()) {
+        if (x1 < c.minX || x0 > c.maxX || z1 < c.minZ || z0 > c.maxZ) continue;
+        const P = Array.isArray(c.p) && c.p.length >= 6 ? c.p : [c.minX, c.minZ, c.maxX, c.minZ, c.maxX, c.maxZ, c.minX, c.maxZ];
+        for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) {
+            const ex = P[i] - P[j], ez = P[i + 1] - P[j + 1], D = dx * ez - dz * ex; if (Math.abs(D) < 1e-9) continue;
+            const wx = P[j] - px, wz = P[j + 1] - pz, t = (wx * ez - wz * ex) / D, u = (wx * dz - wz * dx) / D; if (t > 0 && t < best && u >= 0 && u <= 1) best = t;
+        }
+    }
+    return best;
+}
+
 function resolveColliders(nx, nz, radius, prevX = nx, prevZ = nz) {
     let x = Math.max(CITY_BOUNDS.minX, Math.min(CITY_BOUNDS.maxX, nx));
     let z = Math.max(CITY_BOUNDS.minZ, Math.min(CITY_BOUNDS.maxZ, nz));
@@ -413,6 +429,8 @@ function resolveColliders(nx, nz, radius, prevX = nx, prevZ = nz) {
 
     const parked = pushOutOfParked(x, z, radius * 0.8);
     if (parked) { x = parked.x; z = parked.z; }
+    const tram = pushOutOfTrams(x, z, radius * 0.9);
+    if (tram) { x = tram.x; z = tram.z; }
 
     if (isPointInWater(x, z)) {
         if (!isPointInWater(x, prevZ)) {
@@ -743,12 +761,18 @@ export function tickCityLocomotion(tSec) {
         const targetDist = spec.camDist + speedFrac * 1.1;
         const cx = _pose.x - Math.sin(viewYaw) * targetDist;
         const cz = _pose.z - Math.cos(viewYaw) * targetDist;
-        const cy = spec.camHeight + _pose.y;
+        const cy = spec.camHeight + _pose.y + (1 - _camClear) * 1.6;
 
         const smooth = 1 - Math.exp(-8.5 * dt);
         cam.position.x += (cx - cam.position.x) * smooth;
         cam.position.y += (cy - cam.position.y) * smooth;
         cam.position.z += (cz - cam.position.z) * smooth;
+
+        const sight = clearSight(_pose.x, _pose.z, cam.position.x, cam.position.z), away = Math.hypot(cam.position.x - _pose.x, cam.position.z - _pose.z) || 1;
+        _camClear = sight < 1 ? Math.max(0.16, sight - 0.5 / away) : 1;
+        if (_camClear < 1) { cam.position.x = _pose.x + (cam.position.x - _pose.x) * _camClear; cam.position.z = _pose.z + (cam.position.z - _pose.z) * _camClear; }
+
+        liftAboveTram(cam.position);
 
         const lookX = _pose.x + Math.sin(_pose.yaw) * 2.2;
         const lookZ = _pose.z + Math.cos(_pose.yaw) * 2.2;

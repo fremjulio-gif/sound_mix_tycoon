@@ -79,7 +79,7 @@ function indexWays(raw) {
     for (const r of raw) {
         const pts = []; for (let i = 1; i < r.length; i += 2) pts.push([r[i], r[i + 1]]);
         const acc = [0]; for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-        const w = { pts, acc, L: acc[acc.length - 1], dy: r[0] ? 0.04 : -0.045 }; _c.ways.push(w);
+        const w = { pts, acc, L: acc[acc.length - 1], dy: 0 }; _c.ways.push(w);
         const seen = new Set(); for (const p of pts) { const k = key(p[0], p[1]); if (!seen.has(k)) { seen.add(k); if (!_c.grid.has(k)) _c.grid.set(k, []); _c.grid.get(k).push(w); } }
         for (const end of [0, 1]) { const p = end ? pts[pts.length - 1] : pts[0], k = key(p[0], p[1], 16); if (!_c.ends.has(k)) _c.ends.set(k, []); _c.ends.get(k).push([w, end, p]); }
     }
@@ -211,7 +211,7 @@ export function tickCrowd(dt, player, view, weather) {
         const i = I.n++, C = h.model.clips, c = C[h.clip], f0 = Math.floor(h.f), o = i * 4, A = I.a.array, B = I.b.array;
         A[o] = c.row + f0; A[o + 1] = c.row + (f0 + 1) % c.frames; A[o + 2] = h.f - f0; A[o + 3] = 0; B[o + 3] = 0;
         if (h.fade > 0 && h.prev) { const p = C[h.prev], g = Math.floor(h.prevF) % p.frames; A[o + 3] = h.fade; B[o] = p.row + g; B[o + 1] = p.row + (g + 1) % p.frames; B[o + 2] = h.prevF - Math.floor(h.prevF); }
-        _p.set(h.x, _c.ground(h.x, h.z) + (h.way ? h.way.dy : (h.lift || -0.04)), h.z); _q.setFromAxisAngle(_up, h.yaw); _s.setScalar(h.k); _m.compose(_p, _q, _s); I.m.setMatrixAt(i, _m);
+        _p.set(h.x, _c.ground(h.x, h.z) + (h.way ? h.way.dy : (h.lift || 0)), h.z); _q.setFromAxisAngle(_up, h.yaw); _s.setScalar(h.k); _m.compose(_p, _q, _s); I.m.setMatrixAt(i, _m);
     }
     for (const r of _c.riders) {
         r.model = r.model || pick(_c.models); const C = r.model.clips, c = C[r.clip] || C.idle; r.f = ((r.f ?? rnd() * c.frames) + dt * c.frames / c.dur) % c.frames;

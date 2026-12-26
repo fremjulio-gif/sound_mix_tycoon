@@ -2,37 +2,81 @@ import { THREE } from '../core/libs.js';
 import { getQuality } from '../core/quality.js';
 import { addGroundDetail, applyScan, getPaving, makeLawnMaterial } from './city-materials.js';
 import { setupMaterialForCsm } from './city-postfx.js';
+import { loadRoadFurniture, updateRoadFurniture } from './road-furniture.js';
 
 /**
- * Voirie nantaise continue (scripts/build_streets.mjs) : chaussée, caniveau, bordure de granit,
- * trottoir surélevé et marquage. Remplace les rubans des tuiles, dont les raccords étaient ouverts.
+ * Sol des rues (scripts/build_roads.mjs, d'après OpenStreetMap © contributeurs OSM et l'IGN).
+ * Par carreaux de 12,5 m : trottoir au niveau du terrain, chaussée DROP plus bas, bordure de granit entre les deux,
+ * puis marquages, rues pavées, pistes cyclables et plateforme du tram. Les carreaux remplacent ceux du terrain.
  */
-const CELL = 200, STEP = 9, ROAD_Y = 0.045, WALK_Y = 0.115, WALK_W = 2.0;
-const KINDS = ['road', 'cobble', 'old', 'bed', 'lawn', 'curb', 'walk', 'paint', 'groove', 'rail'];
-const _s = { cells: [], mats: null, ready: false };
+const CELL = 200, STEP = 5, DROP = 0.13, HALF = 1400, TILE = 12.5, NT = 224;
+const KINDS = ['walk', 'road', 'old', 'cobble', 'cycle', 'bed', 'lawn', 'curb', 'paint', 'groove', 'rail'];
+const _s = { cells: [], mats: null, ready: false, raw: null, at: null, mask: { value: null }, maskOn: { value: 0 } };
 
 export const areStreetsReady = () => _s.ready;
 export function getStreetMaterials() { return _s.mats; }
+/** Distance au bord de chaussée, pour que les pelouses n'empiètent pas sur les rues. */
+export const roadMaskUniforms = { uRoadMask: _s.mask, uRoadMaskOn: _s.maskOn };
+
+/** Profondeur de la chaussée sous le trottoir (m), ou -1 hors chaussée. Lue dans les triangles affichés. */
+export function roadDrop(x, z) {
+    if (!_s.at) return -1;
+    const i = Math.floor((x + HALF) / TILE), j = Math.floor((z + HALF) / TILE); if (i < 0 || j < 0 || i >= NT || j >= NT) return -1;
+    let o = _s.at[j * NT + i]; if (o < 0) return -1;
+    const R = _s.raw, u = (x + HALF - i * TILE) * 20, v = (z + HALF - j * TILE) * 20; o += 9 + R[o + 4] * 3 + R[o + 5] * 3 + 0; const head = _s.at[j * NT + i], nv = R[head + 6], nt = R[head + 7], t0 = o + nv * 3;
+    for (let k = 0; k < nt; k++) {
+        const a = o + R[t0 + k * 3] * 3, b = o + R[t0 + k * 3 + 1] * 3, c = o + R[t0 + k * 3 + 2] * 3, ax = R[a], az = R[a + 1], bx = R[b] - ax, bz = R[b + 1] - az, cx = R[c] - ax, cz = R[c + 1] - az, D = bx * cz - bz * cx; if (!D) continue;
+        const p = u - ax, q = v - az, s = (p * cz - q * cx) / D, t = (bx * q - bz * p) / D; if (s < -1e-3 || t < -1e-3 || s + t > 1.001) continue;
+        return DROP * (R[a + 2] * (1 - s - t) + R[b + 2] * s + R[c + 2] * t) / 255;
+    }
+    return -1;
+}
 
 function materials(walkMat) {
     const asphalt = getPaving('asphalt'), sett = getPaving('sett');
     const mk = (o) => new THREE.MeshStandardMaterial({ metalness: 0.03, ...o });
     const off = (f) => ({ polygonOffset: true, polygonOffsetFactor: f, polygonOffsetUnits: f });
     const m = {
-        road: addGroundDetail(mk({ color: '#a2a4a8', map: asphalt.map, bumpMap: asphalt.bumpMap, bumpScale: 0.7, roughness: 0.86, ...off(-2) }), 1, { tile: asphalt.tile, scan: true }),
+        road: addGroundDetail(mk({ color: '#a2a4a8', map: asphalt.map, bumpMap: asphalt.bumpMap, bumpScale: 0.7, roughness: 0.86 }), 1, { tile: asphalt.tile, scan: true }),
         old: addGroundDetail(mk({ color: '#b3b2b1', map: sett.map, bumpMap: sett.bumpMap, bumpScale: 1.3, roughness: 0.84, ...off(-2) }), 0, { tile: 1.9, scan: true }),
         cobble: addGroundDetail(mk({ color: '#b3b2b1', map: sett.map, bumpMap: sett.bumpMap, bumpScale: 1.3, roughness: 0.84, ...off(-2) }), 0, { tile: sett.tile }),
+        cycle: addGroundDetail(mk({ color: '#9a918a', map: asphalt.map, bumpMap: asphalt.bumpMap, bumpScale: 0.4, roughness: 0.84, ...off(-2) }), 0, { tile: asphalt.tile }),
         curb: addGroundDetail(mk({ color: '#c9c7c2', map: granite(), vertexColors: true, roughness: 0.82, ...off(-3) })),
         walk: walkMat,
-        paint: mk({ color: '#d9d6cd', roughness: 0.7, ...off(-5) }),
+        paint: paintMaterial(),
         bed: addGroundDetail(mk({ color: '#a9a8a6', map: sett.map, bumpMap: sett.bumpMap, bumpScale: 1.0, roughness: 0.86, ...off(-4) }), 0, { tile: sett.tile }),
         lawn: makeLawnMaterial(-4),
         groove: mk({ color: '#26231f', roughness: 0.9, ...off(-5) }),
         rail: new THREE.MeshStandardMaterial({ color: '#9da0a4', roughness: 0.26, metalness: 0.92, ...off(-6) })
     };
     applyScan(m.road, 'bitume', { normal: 1.1, tint: '#8b8e92' }); applyScan(m.old, 'paves', { normal: 1.0, tint: '#8e929b' });
-    [m.old, m.lawn, m.road, m.cobble, m.curb, m.paint, m.bed, m.groove, m.rail].forEach((x) => setupMaterialForCsm(x));
+    KINDS.forEach((k) => k !== 'walk' && setupMaterialForCsm(m[k]));
     return m;
+}
+
+/** Peinture routière : planche de pictogrammes 4 x 4, usée au passage des roues. */
+function paintMaterial() {
+    const S = 256, c = document.createElement('canvas'); c.width = c.height = S * 4; const g = c.getContext('2d'); g.fillStyle = g.strokeStyle = '#fff'; g.lineJoin = g.lineCap = 'round';
+    const at = (k, f) => { g.save(); g.translate((k % 4) * S, Math.floor(k / 4) * S); f(); g.restore(); };
+    at(0, () => g.fillRect(0, 0, S, S));
+    at(2, () => { g.lineWidth = 15; const o = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); }; o(62, 168, 44); o(194, 168, 44); g.beginPath(); g.moveTo(62, 168); g.lineTo(98, 88); g.lineTo(168, 88); g.lineTo(122, 168); g.closePath(); g.moveTo(122, 168); g.lineTo(92, 74); g.moveTo(76, 66); g.lineTo(108, 66); g.moveTo(194, 168); g.lineTo(160, 58); g.lineTo(188, 50); g.stroke(); });
+    const text = (t, px) => { g.font = `800 ${px}px Outfit, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, S / 2, S / 2 + 6, S - 14); };
+    at(3, () => text('BUS', 150)); at(4, () => { g.lineWidth = 15; g.beginPath(); g.arc(S / 2, S / 2, 112, 0, 7); g.stroke(); text('30', 140); });
+    const head = (x, y, a) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(0, -46); g.lineTo(44, 34); g.lineTo(-44, 34); g.closePath(); g.fill(); g.restore(); };
+    const up = (x = 128) => { g.fillRect(x - 13, 84, 26, 166); head(x, 50, 0); }, side = (d, x = 128) => { g.lineWidth = 26; g.lineCap = 'butt'; g.beginPath(); g.moveTo(x, 250); g.lineTo(x, 150); g.quadraticCurveTo(x, 108, x + d * 42, 108); g.stroke(); head(x + d * 72, 108, d * Math.PI / 2); };
+    at(5, () => up()); at(6, () => side(-1, 158)); at(7, () => side(1, 98)); at(8, () => { up(168); side(-1, 168); }); at(9, () => { up(88); side(1, 88); });
+    at(10, () => { for (let i = 0; i < 4; i++) for (let j = 0; j < 24; j++) { g.beginPath(); g.ellipse(32 + i * 64 + (j % 2 ? 0 : 0), 5.3 + j * 10.7, 19, 3.2, 0, 0, 7); g.fill(); } });
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    const m = new THREE.MeshStandardMaterial({ color: '#d3d1c9', map: t, alphaTest: 0.35, roughness: 0.66, metalness: 0, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
+    m.onBeforeCompile = (sh) => {
+        sh.vertexShader = 'varying vec3 vGW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vGW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        sh.fragmentShader = `varying vec3 vGW; float ph(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+            float pn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(ph(i), ph(i+vec2(1,0)), f.x), mix(ph(i+vec2(0,1)), ph(i+vec2(1,1)), f.x), f.y); }
+            ` + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+            { vec2 p = vGW.xz; float zone = pn(p * 0.06 + 11.0), w = pn(p * 9.0) * 0.55 + pn(p * 31.0) * 0.45, near = clamp(1.3 - length(fwidth(p)) * 26.0, 0.0, 1.0), old = smoothstep(0.30, 0.85, zone);
+              diffuseColor.a *= 1.0 - near * smoothstep(0.86 - old * 0.34, 0.90 - old * 0.30, w); diffuseColor.rgb *= mix(1.0, 0.62, old) * (0.90 + 0.16 * pn(p * 3.0)); }`);
+    };
+    m.customProgramCacheKey = () => 'road-paint'; return m;
 }
 function granite() {
     const c = document.createElement('canvas'); c.width = 256; c.height = 64;
@@ -119,67 +163,77 @@ function buildTracks(routes, deck, cellAt) {
     }
 }
 
-export async function loadNantesStreets(root, ground, walkMat, deck) {
+async function gunzip(res) { return new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()); }
+
+function loadMask() {
+    new THREE.ImageLoader().load('./assets/nantes/roadmask.png', (img) => { const t = new THREE.Texture(img); t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.flipY = false; t.needsUpdate = true; _s.mask.value = t; _s.maskOn.value = 1; });
+}
+
+/**
+ * ground(x, z) : altitude du trottoir ; terrain : maillage du sol, dont les carreaux couverts sont retirés ; tint(x, z) : sa teinte.
+ */
+export async function loadNantesStreets(root, ground, walkMat, terrain, tint) {
     try {
-        const res = await fetch('./assets/nantes/streets.json');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const roads = await res.json(), cells = new Map(), M = _s.mats = materials(walkMat);
+        const get = (f) => fetch(`./assets/nantes/${f}`).then((r) => { if (!r.ok) throw new Error(`${f} HTTP ${r.status}`); return r; });
+        const [raw, data, tracks] = await Promise.all([get('roads.bin').then(gunzip), get('roads.json').then((r) => r.json()), get('tracks.json').then((r) => r.json())]);
+        const at = new Int32Array(NT * NT).fill(-1), order = []; let o = 0;
+        while (o < raw.length) { const i = raw[o] | raw[o + 1] << 8, j = raw[o + 2] | raw[o + 3] << 8; at[j * NT + i] = o; order.push(o); let n = o + 9 + (raw[o + 4] + raw[o + 5] + raw[o + 6] + raw[o + 7]) * 3; for (let k = 0; k < raw[o + 8]; k++) n += 1 + raw[n] * 3; o = n; }
+        _s.raw = raw; _s.at = at;
+        const M = _s.mats = materials(walkMat), cells = new Map(); let t0 = performance.now(); const breathe = async () => { if (performance.now() - t0 > 8) { await new Promise((r) => setTimeout(r, 0)); t0 = performance.now(); } };
         const cellAt = (x, z) => {
-            const i = Math.floor(x / CELL), j = Math.floor(z / CELL), key = `${i}_${j}`;
-            let c = cells.get(key);
-            if (!c) { c = { x: (i + 0.5) * CELL, z: (j + 0.5) * CELL }; for (const k of KINDS) c[k] = new Strip(); cells.set(key, c); }
-            return c;
+            const i = Math.floor(x / CELL), j = Math.floor(z / CELL), key = `${i}_${j}`; let c = cells.get(key);
+            if (!c) { c = { x: (i + 0.5) * CELL, z: (j + 0.5) * CELL }; for (const k of KINDS) c[k] = new Strip(); cells.set(key, c); } return c;
         };
-        buildTracks(await fetch('./assets/nantes/tracks.json').then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }), deck, cellAt);
-        let t0 = performance.now();
-        for (const [hw, cobble, flat, walks, dash] of roads) {
-            const S = sampler(flat), mid = S.at(S.L / 2), c = cellAt(mid[0], mid[1]);
-            const surf = cobble ? (hw < 2.2 ? c.old : c.cobble) : c.road, y0 = ROAD_Y - (cobble ? 0.012 : 0);
-            const flatRow = (st, s, d0, d1, dy, link, v = 1) => {
-                const [x, z, nx, nz] = S.at(s);
-                st.row([d0, d1].map((d) => { const px = x + nx * d, pz = z + nz * d; return [px, ground(px, pz) + dy, pz, 0, 1, 0, s / 1.0, d, v]; }), link);
-            };
-            // Deux demi-chaussées (suivent mieux le relief) + bouts arrondis qui ferment les carrefours
-            for (const side of [-1, 1]) S.stops(0, S.L).forEach((s, k) => flatRow(surf, s, 0, side * hw, y0, k > 0));
-            for (const [s, dirSign] of [[0, -1], [S.L, 1]]) {
-                const [x, z, , , dx, dz] = S.at(s), o = surf.p.length / 3, N = 8;
-                surf.p.push(x, ground(x, z) + y0, z); surf.n.push(0, 1, 0); surf.u.push(0, 0); surf.c.push(1, 1, 1);
-                for (let k = 0; k <= N; k++) {
-                    const a = (k / N - 0.5) * Math.PI, ca = Math.cos(a) * hw * dirSign, sa = Math.sin(a) * hw, px = x + dx * ca - dz * sa, pz = z + dz * ca + dx * sa;
-                    surf.p.push(px, ground(px, pz) + y0, pz); surf.n.push(0, 1, 0); surf.u.push(0, 0); surf.c.push(1, 1, 1);
-                    if (k) surf.i.push(o, o + k, o + k + 1);
-                }
-            }
-            for (const [side, a, b] of walks) {
-                const stops = S.stops(a, b);
-                stops.forEach((s, k) => {
-                    const [x, z, nx, nz] = S.at(s), P = (d, dy) => { const px = x + nx * side * d, pz = z + nz * side * d; return [px, ground(px, pz) + dy, pz]; };
-                    const out = [-nx * side, 0, -nz * side], up = [0, 1, 0], v = (p, n, q, col) => [...p, ...n, s / 1.0, q, col];
-                    // caniveau, nez de bordure, dessus de bordure
-                    c.curb.row([v(P(hw - 0.28, ROAD_Y + 0.004), up, 0, 0.42), v(P(hw, ROAD_Y + 0.004), up, 0.4, 0.50),
-                        v(P(hw, ROAD_Y), out, 0, 0.72), v(P(hw, WALK_Y + 0.012), out, 0.2, 0.86),
-                        v(P(hw, WALK_Y + 0.012), up, 0.2, 1), v(P(hw + 0.22, WALK_Y + 0.012), up, 0.8, 1)], k > 0);
-                    c.walk.row([v(P(hw + 0.22, WALK_Y), up, 0, 0.72), v(P(hw + WALK_W, WALK_Y), up, 1, 0.72), v(P(hw + WALK_W, WALK_Y), out.map((q) => -q), 0, 0.6), v(P(hw + WALK_W, -0.12), out.map((q) => -q), 1, 0.6)], k > 0);
+        const normal = (x, z) => { const a = (ground(x - 2, z) - ground(x + 2, z)) / 4, b = (ground(x, z - 2) - ground(x, z + 2)) / 4, l = Math.hypot(a, 1, b); return [a / l, 1 / l, b / l]; };
+        const patch = (st, V, nv, T, nt, X, Z, sunk) => {
+            const base = st.p.length / 3; for (let k = 0; k < nv; k++) { const x = X + raw[V + k * 3] / 20, z = Z + raw[V + k * 3 + 1] / 20, n = normal(x, z); st.p.push(x, ground(x, z) - (sunk ? DROP * raw[V + k * 3 + 2] / 255 : 0), z); st.n.push(...n); st.u.push(x, z); if (sunk) st.c.push(1, 1, 1); else st.c.push(...tint(x, z)); }
+            for (let k = 0; k < nt; k++) st.i.push(base + raw[T + k * 3], base + raw[T + k * 3 + 1], base + raw[T + k * 3 + 2]);
+        };
+        for (const h of order) {
+            const X = (raw[h] | raw[h + 1] << 8) * TILE - HALF, Z = (raw[h + 2] | raw[h + 3] << 8) * TILE - HALF, c = cellAt(X + 1, Z + 1), [lv, lt, rv, rt, nc] = raw.subarray(h + 4, h + 9), LV = h + 9, LT = LV + lv * 3, RV = LT + lt * 3, RT = RV + rv * 3;
+            patch(c.walk, LV, lv, LT, lt, X, Z, false); patch(c.road, RV, rv, RT, rt, X, Z, true);
+            for (let k = 0, q = RT + rt * 3; k < nc; k++) { // caniveau, nez et dessus de la bordure ; la chaussée est à gauche du sens de parcours
+                const n = raw[q++], P = []; for (let e = 0; e < n; e++, q += 3) P.push([X + raw[q] / 20, Z + raw[q + 1] / 20, DROP * raw[q + 2] / 255]); let s = (X + Z) * 0.37 % 1;
+                P.forEach(([x, z, d], e) => {
+                    const a = P[Math.max(0, e - 1)], b = P[Math.min(n - 1, e + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l; if (e) s += Math.hypot(x - a[0], z - a[1]);
+                    const y = ground(x, z), v = (off, yy, N, w, col) => [x + nx * off, yy, z + nz * off, ...N, s, w, col], up = [0, 1, 0], face = [nx, 0, nz];
+                    c.curb.row([v(0.24, y - d + 0.004, up, 0, 0.46), v(0, y - d + 0.004, up, 0.4, 0.52), v(0, y - d - 0.01, face, 0, 0.70), v(0, y + 0.006, face, 0.2, 0.86), v(0, y + 0.006, up, 0.2, 1), v(-0.17, y + 0.006, up, 0.8, 1)], e > 0);
                 });
             }
-            for (const [a, b] of dash) for (let s = a + 1; s + 3 < b; s += 7.5) for (let k = 0; k < 2; k++) flatRow(c.paint, s + k * 3, -0.06, 0.06, ROAD_Y + 0.006, k > 0);
-            if (performance.now() - t0 > 8) { await new Promise((r) => setTimeout(r, 0)); t0 = performance.now(); }
+            await breathe();
+        }
+        buildTracks(tracks, ground, cellAt);
+        for (const [hw, kind, ...flat] of data.strips) { // 0 pavés piétons, 1 piste cyclable, 2 rue pavée
+            const S = sampler(flat); let run = 0;
+            for (const s of S.stops(0, S.L)) {
+                const [x, z, nx, nz] = S.at(s), d = roadDrop(x, z); if (kind === 2 ? d < 0 : d >= 0) { run = 0; continue; }
+                const c = cellAt(...S.at(S.L / 2)), st = kind === 1 ? c.cycle : (kind === 0 ? c.old : c.cobble), y = 0.004 - Math.max(0, d), P = (q) => { const px = x + nx * q, pz = z + nz * q; return [px, ground(px, pz) + y, pz, 0, 1, 0, s, q, 1]; };
+                st.row([P(-hw), P(0), P(0), P(hw)], run++ > 0);
+                if (kind === 1) c.curb.row([-1, 1].flatMap((e) => [0, 0.10].map((w) => { const p = P(e * (hw + w)); p[1] += 0.003; p[7] = 0.5; p[8] = 0.8; return p; })), run > 1);
+            }
+            await breathe();
+        }
+        const K = data.marks; for (let i = 0; i < K.length; i += 6) {
+            const x = K[i], z = K[i + 1], a = K[i + 2], w = K[i + 3] / 2, l = K[i + 4] / 2, k = K[i + 5], dx = Math.sin(a), dz = Math.cos(a), d0 = Math.max(0, roadDrop(x, z)), c = cellAt(x, z).paint, b = c.p.length / 3, u0 = (k % 4) / 4, v0 = 1 - Math.floor(k / 4) / 4;
+            for (const [e, f] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const px = x - dz * w * e + dx * l * f, pz = z + dx * w * e + dz * l * f, d = roadDrop(px, pz); c.p.push(px, ground(px, pz) - (d < 0 || k === 10 ? d0 : d) + 0.006, pz); c.n.push(0, 1, 0); c.u.push(k ? u0 + (e > 0 ? 0.249 : 0.001) : 0.1, k ? v0 - (f > 0 ? 0.001 : 0.249) : 0.9); c.c.push(1, 1, 1); }
+            c.i.push(b, b + 1, b + 2, b, b + 2, b + 3); if (!(i % 600)) await breathe();
         }
         for (const c of cells.values()) {
             const g = new THREE.Group(); g.name = 'NantesStreets'; g.matrixAutoUpdate = false; g.visible = false;
-            for (const k of KINDS) {
-                const geo = c[k].geometry(); if (!geo) continue;
-                const m = new THREE.Mesh(geo, M[k]); m.receiveShadow = true; m.matrixAutoUpdate = false; g.add(m);
-            }
-            root.add(g); _s.cells.push({ x: c.x, z: c.z, g });
+            for (const k of KINDS) { const geo = c[k].geometry(); c[k] = null; if (!geo) continue; const m = new THREE.Mesh(geo, M[k]); m.name = `Rue_${k}`; m.receiveShadow = true; m.matrixAutoUpdate = false; g.add(m); }
+            root.add(g); _s.cells.push({ x: c.x, z: c.z, g }); await breathe();
         }
-        _s.ready = true;
-    } catch (err) { console.warn('[Voirie] streets.json indisponible, rubans des tuiles conservés :', err); }
+        // Le terrain laisse la place aux carreaux de rue
+        const src = terrain.geometry.index.array, keep = []; for (let q = 0; q < NT * NT; q++) if (at[q] < 0) for (let k = 0; k < 6; k++) keep.push(src[q * 6 + k]);
+        terrain.geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(keep), 1)); terrain.position.y = 0; terrain.updateMatrix(); terrain.updateMatrixWorld(true);
+        loadMask(); _s.ready = true; loadRoadFurniture(root, ground, data.furn);
+    } catch (err) { _s.at = null; console.warn('[Voirie] rues détaillées indisponibles, rubans des tuiles conservés :', err); }
 }
 
-export function updateNantesStreets(x, z, rain) {
+export function updateNantesStreets(x, z, rain, tSec = 0) {
     if (!_s.ready) return;
     const far = 620 * Math.max(0.6, getQuality().dist);
-    for (const c of _s.cells) c.g.visible = Math.hypot(x - c.x, z - c.z) < far;
-    _s.mats.road.roughness = 0.86 - rain * 0.68; _s.mats.cobble.roughness = _s.mats.old.roughness = 0.84 - rain * 0.62; _s.mats.curb.roughness = 0.82 - rain * 0.5; _s.mats.bed.roughness = 0.86 - rain * 0.62;
+    for (const c of _s.cells) { const d = Math.hypot(x - c.x, z - c.z); c.g.visible = d < 1100; for (const m of c.g.children) m.visible = d < (/walk|road/.test(m.name) ? 1100 : (/cobble|old|lawn|bed|cycle/.test(m.name) ? far : far * 0.7)); }
+    _s.mats.road.roughness = _s.mats.cycle.roughness = 0.86 - rain * 0.68; _s.mats.cobble.roughness = _s.mats.old.roughness = 0.84 - rain * 0.62; _s.mats.curb.roughness = 0.82 - rain * 0.5; _s.mats.bed.roughness = 0.86 - rain * 0.62; _s.mats.paint.roughness = 0.66 - rain * 0.4;
+    updateRoadFurniture(x, z, tSec);
 }

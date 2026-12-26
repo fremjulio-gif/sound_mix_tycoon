@@ -118,14 +118,14 @@ function shellMaterial(accent, near) {
 }
 /** Vitrage teinté : le reflet s'ajoute en entier, l'intérieur est assombri par la teinte. */
 function glassMaterial(leaf) {
-    const m = new THREE.MeshStandardMaterial({ color: '#020605', roughness: 0.03, metalness: 0, transparent: true, depthWrite: false, opacity: 0.5, envMapIntensity: 1.5, premultipliedAlpha: true });
+    const m = new THREE.MeshStandardMaterial({ color: '#020605', roughness: 0.03, metalness: 0, transparent: true, depthWrite: false, opacity: 0.955, envMapIntensity: 0.75, premultipliedAlpha: true });
     m.onBeforeCompile = (s) => {
         s.uniforms.uNight = _t.night; s.uniforms.uBrake = _t.brake; s.uniforms.uAccent = { value: new THREE.Color() };
         if (!leaf) {
             s.vertexShader = VERT(s.vertexShader);
-            s.fragmentShader = LAYOUT + s.fragmentShader.replace('#include <color_fragment>', 'vec4 bd = bays(); if (min(bd.x, min(bd.z, bd.w)) > 0.004) discard; diffuseColor.a = bd.z < 0.004 ? 0.34 : (bd.w < 0.004 ? 0.80 : 0.60);');
+            s.fragmentShader = LAYOUT + s.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.rgb = vec3(0.006, 0.013, 0.010); vec4 bd = bays(); if (min(bd.x, min(bd.z, bd.w)) > 0.004) discard; diffuseColor.a = mix(bd.z < 0.004 ? 0.62 : 0.955, bd.z < 0.004 ? 0.42 : 0.70, uNight);');
         }
-        s.fragmentShader = s.fragmentShader.replace('#include <premultiplied_alpha_fragment>', '').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.specularColor = vec3(0.075, 0.085, 0.080);');
+        s.fragmentShader = s.fragmentShader.replace('#include <premultiplied_alpha_fragment>', '').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.specularColor = vec3(0.055, 0.064, 0.060);');
     };
     m.customProgramCacheKey = () => `citadis-glass-${leaf ? 1 : 0}`;
     return m;
@@ -284,8 +284,26 @@ export function buildTram(root, line, accentHex) {
 }
 
 const _w = new THREE.Vector3(), _pos = new THREE.Vector3(), _rot = new THREE.Quaternion(), _one = new THREE.Vector3(1, 1, 1), _loc = new THREE.Matrix4(), _y = new THREE.Vector3(0, 1, 0);
+/** Caisse de tram contenant ce point (marge r), en repère local ; null sinon. */
+function carAt(x, z, r) {
+    for (const t of _t.trams || []) for (const c of t.cars) {
+        const p = c.g.position, dx = x - p.x, dz = z - p.z; if (dx * dx + dz * dz > 49) continue;
+        const a = c.g.rotation.y, cs = Math.cos(a), sn = Math.sin(a), lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
+        if (Math.abs(lx) < HALF + 0.05 + r && Math.abs(lz) < c.len / 2 + GAP / 2 + r * 0.3) return { p, cs, sn, lx, lz };
+    }
+    return null;
+}
+/** Les rames sont solides : renvoie la position du joueur repoussée sur le côté. */
+export function pushOutOfTrams(x, z, r) {
+    const h = carAt(x, z, r); if (!h) return null; const nx = (h.lx < 0 ? -1 : 1) * (HALF + 0.06 + r);
+    return { x: h.p.x + nx * h.cs + h.lz * h.sn, z: h.p.z - nx * h.sn + h.lz * h.cs };
+}
+/** La caméra passe au-dessus du toit au lieu de traverser la rame (elle semblait alors transparente). */
+export function liftAboveTram(v) { const h = carAt(v.x, v.z, 0.55); if (h && v.y < h.p.y + 4.4) v.y = h.p.y + 4.4; }
+
 /** Intérieur, vitrages, vantaux et voyageurs seulement pour les rames proches de la caméra. */
 export function updateTramDetail(trams, cam) {
+    _t.trams = trams;
     if (!cam) return;
     const list = []; let slow = 0, best = 1e9;
     for (const t of trams) {
@@ -370,6 +388,7 @@ export function tickTram(tr, dt, rail, player) {
 
 export function setTramLight(hour) {
     const w = getDayWeights(hour); _t.night.value = Math.min(1, w.night + w.golden * 0.6);
+    if (_t.mats) _t.mats.leafGlass.opacity = 0.955 - 0.255 * _t.night.value;
     _t.inside.value = 0.16 + _t.night.value * 0.55;
     if (_t.mats) _t.mats.glow.color.set('#fff3dc').multiplyScalar(1.1 + _t.night.value * 1.6);
 }

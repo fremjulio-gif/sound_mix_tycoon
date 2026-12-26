@@ -1,5 +1,7 @@
 import { THREE } from '../core/libs.js';
+import { getPaving } from './city-materials.js';
 import { setupMaterialForCsm } from './city-postfx.js';
+import { buildTour, setTourNight } from './tour-bretagne.js';
 
 export const NANTES_ORIGIN_L93 = Object.freeze({ x: 355250.0, y: 6689100.0 });
 
@@ -33,8 +35,6 @@ const _monumentAviationLights = [];
 const _monumentUplightSpots = [];
 let _elephantGroup = null;
 let _nearestMonumentLight = null;
-let _tourBretagneGlassMat = null;
-let _tourPodiumMat = null;
 let _stoneTexCache = null;
 
 function getMonumentStonePair(baseHex, lineHex, repX = 4, repY = 4) {
@@ -86,89 +86,6 @@ function getMonumentStonePair(baseHex, lineHex, repX = 4, repY = 4) {
 
 function getMonumentStoneTexture(baseHex, lineHex) {
     return getMonumentStonePair(baseHex, lineHex, 3, 3).map;
-}
-
-function getTourBretagnePair() {
-    const W = 512, H = 1024;
-    const c = document.createElement('canvas'); c.width = W; c.height = H;
-    const e = document.createElement('canvas'); e.width = W; e.height = H;
-    const ctx = c.getContext('2d');
-    const eCtx = e.getContext('2d');
-    ctx.fillStyle = '#14202e'; ctx.fillRect(0, 0, W, H);
-    eCtx.fillStyle = '#000000'; eCtx.fillRect(0, 0, W, H);
-
-    const rows = 32, cols = 12;
-    const rH = H / rows, cW = W / cols;
-    for (let r = 0; r < rows; r++) {
-        // Horizontal spandrel slab band
-        ctx.fillStyle = '#2b3646';
-        ctx.fillRect(0, r * rH, W, 8);
-        for (let col = 0; col < cols; col++) {
-            const x = col * cW + 4, y = r * rH + 9, w = cW - 8, h = rH - 11;
-            const gGrad = ctx.createLinearGradient(x, y, x, y + h);
-            gGrad.addColorStop(0, '#1c3147');
-            gGrad.addColorStop(1, '#0e1926');
-            ctx.fillStyle = gGrad;
-            ctx.fillRect(x, y, w, h);
-
-            const hash = Math.abs(Math.sin((r * 37 + col * 19) * 12.9898) * 43758.5453) % 1;
-            if (hash > 0.56) {
-                eCtx.fillStyle = hash > 0.85 ? '#e0f2fe' : (hash > 0.70 ? '#fef3c7' : '#fbbf24');
-                eCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
-            }
-        }
-    }
-    const mk = (cv) => {
-        const t = new THREE.CanvasTexture(cv);
-        t.anisotropy = 4;
-        if ('colorSpace' in t && THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
-        return t;
-    };
-    return { map: mk(c), emissiveMap: mk(e) };
-}
-
-/** Socle de la Tour 44 : hall vitré double hauteur, piliers de pierre, bureaux éclairés. */
-function getTourPodiumPair() {
-    const W = 2048, H = 1024;
-    const mkC = () => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; return cv; };
-    const c = mkC(), e = mkC(), ctx = c.getContext('2d'), eCtx = e.getContext('2d');
-    const rnd = (n) => Math.abs(Math.sin(n * 12.9898) * 43758.5453) % 1;
-    ctx.fillStyle = '#8d8a84'; ctx.fillRect(0, 0, W, H);
-    for (let i = 0; i < 9000; i++) { ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)'; ctx.fillRect(rnd(i) * W, rnd(i + 0.5) * H, 3, 2); }
-    eCtx.fillStyle = '#000'; eCtx.fillRect(0, 0, W, H);
-    const bays = 10, bW = W / bays;
-    // Le bas du bloc (y > 0.89 H) est enterré ; le hall occupe 0.52 -> 0.89
-    const hallTop = H * 0.52, hallBot = H * 0.89;
-    for (let b = 0; b < bays; b++) {
-        const x = b * bW + 16, w = bW - 32;
-        for (let f = 0; f < 3; f++) {
-            const y = 44 + f * 158, h = 118, lit = rnd(b * 7 + f * 31) > 0.42;
-            ctx.fillStyle = '#2b3038'; ctx.fillRect(x - 6, y - 6, w + 12, h + 12);
-            const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#31475e'); g.addColorStop(1, '#152130');
-            ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
-            if (lit) {
-                const eg = eCtx.createLinearGradient(0, y, 0, y + h); const cool = rnd(b + f * 3) > 0.7;
-                eg.addColorStop(0, cool ? '#cfe4ff' : '#ffdf9e'); eg.addColorStop(1, cool ? '#4e6684' : '#8a5a22');
-                eCtx.fillStyle = eg; eCtx.fillRect(x, y, w, h);
-                eCtx.fillStyle = 'rgba(0,0,0,0.55)'; eCtx.fillRect(x + w * rnd(b + f) * 0.7, y + h * 0.45, w * 0.22, h * 0.55);
-            }
-            ctx.fillStyle = '#1b1f26'; ctx.fillRect(x + w / 3, y, 5, h); ctx.fillRect(x + (w * 2) / 3, y, 5, h);
-            eCtx.fillStyle = '#000'; eCtx.fillRect(x + w / 3, y, 5, h); eCtx.fillRect(x + (w * 2) / 3, y, 5, h);
-            ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(x - 6, y + h + 8, w + 12, 6);
-        }
-        const g = ctx.createLinearGradient(0, hallTop, 0, hallBot); g.addColorStop(0, '#3d4f60'); g.addColorStop(1, '#121a24');
-        ctx.fillStyle = g; ctx.fillRect(x, hallTop, w, hallBot - hallTop);
-        const eg = eCtx.createLinearGradient(0, hallTop, 0, hallBot);
-        eg.addColorStop(0, '#fff0c8'); eg.addColorStop(0.18, '#e0a34e'); eg.addColorStop(1, '#5c3512');
-        eCtx.fillStyle = eg; eCtx.fillRect(x, hallTop, w, hallBot - hallTop);
-        eCtx.fillStyle = 'rgba(12,7,3,0.72)';
-        for (let k = 0; k < 2; k++) { const px = x + w * (0.15 + 0.6 * rnd(b * 5 + k)), ph = 92; eCtx.fillRect(px, hallBot - ph, 26, ph); eCtx.beginPath(); eCtx.arc(px + 13, hallBot - ph - 14, 13, 0, 7); eCtx.fill(); }
-        [ctx, eCtx].forEach(k => { k.fillStyle = k === ctx ? '#14181f' : '#000'; k.fillRect(x + w / 2 - 3, hallTop, 6, hallBot - hallTop); k.fillRect(x, hallTop + 96, w, 6); });
-    }
-    ctx.fillStyle = '#c0a468'; ctx.fillRect(0, hallTop - 26, W, 10);
-    eCtx.fillStyle = '#d99a3a'; eCtx.fillRect(0, hallTop - 24, W, 6);
-    const mk = (cv) => { const t = new THREE.CanvasTexture(cv); t.anisotropy = 8; if ('colorSpace' in t && THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; return t; };
-    return { map: mk(c), emissiveMap: mk(e) };
 }
 
 function getElephantWoodTexture() {
@@ -234,25 +151,25 @@ function createBridges(root, getTerrainY) {
     _bridgeDecks.length = 0;
 
     const specs = [
-        { name: "Pont d'Armor", a: [-704, 376], b: [-635, 502], width: 16, archRise: 1.5 },
+        { name: "Pont d'Armor", a: [-737, 387], b: [-657, 514], width: 16, archRise: 1.5 },
         { name: 'Passerelle du Groove', a: [-341, 299], b: [-324, 446], width: 8, archRise: 1.8 },
         { name: 'Pont du Tempo', a: [124, 387], b: [144, 584], width: 14, archRise: 1.5 },
-        { name: 'Pont du Bass', a: [568, 496], b: [624, 646], width: 15, archRise: 1.5 },
+        { name: 'Pont du Bass', a: [565, 494], b: [623, 650], width: 40, archRise: 1.5 },
         { name: 'Pont de la Loyre', a: [1093, 247], b: [1193, 453], width: 15, archRise: 1.6 },
         { name: 'Pont de la Rotonde 44', a: [825, -301], b: [867, -215], width: 11, archRise: 1.1 },
         { name: 'Pont du Synth', a: [1200, 57], b: [1286, 4], width: 10, archRise: 1.1 },
         { name: 'Pont du Canal Nord', a: [387, -1116], b: [435, -1120], width: 10, archRise: 1.1 }
     ];
 
-    const deckMat = new THREE.MeshStandardMaterial({ color: '#272c38', roughness: 0.72, metalness: 0.12 });
-    const walkwayMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.85, metalness: 0.05 });
+    const asphalt = getPaving('asphalt'), deckMat = new THREE.MeshStandardMaterial({ color: '#8f9195', map: asphalt.map, bumpMap: asphalt.bumpMap, bumpScale: 0.6, roughness: 0.86, metalness: 0.02 });
+    const walkwayMat = new THREE.MeshStandardMaterial({ color: '#8c8a84', roughness: 0.85, metalness: 0.05 });
     const concreteMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.78 });
     const ironMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.4, metalness: 0.75 });
-    const railMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.3, roughness: 0.4, metalness: 0.7 });
+    const railMat = new THREE.MeshStandardMaterial({ color: '#7f868b', roughness: 0.42, metalness: 0.6 });
     const lampBulbMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
 
     const APPROACH = 24;
-    const SEGMENTS = 14;
+    const SEGMENTS = 40;
 
     for (const sp of specs) {
         const ax = sp.a[0], az = sp.a[1];
@@ -311,15 +228,14 @@ function createBridges(root, getTerrainY) {
                 const walk = new THREE.Mesh(new THREE.BoxGeometry(walkW, 0.84, dAlong + 0.25), walkwayMat);
                 walk.position.set(side * (roadW * 0.5 + walkW * 0.5), -0.32, 0);
                 segGrp.add(walk);
-                if (s >= 1 && s <= SEGMENTS - 2) {
-                    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.0, dAlong + 0.12), railMat);
-                    rail.position.set(side * (sp.width * 0.48), 0.55, 0);
-                    segGrp.add(rail);
+                if (s >= 3 && s <= SEGMENTS - 4) {
+                    for (const [h, t] of [[1.08, 0.075], [0.80, 0.035], [0.56, 0.035], [0.32, 0.035]]) { const rail = new THREE.Mesh(new THREE.BoxGeometry(t, t, dAlong + 0.06), railMat); rail.position.set(side * (sp.width * 0.48), 0.10 + h, 0); segGrp.add(rail); }
+                    for (const q of [-0.25, 0.25]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.1, 0.05), railMat); post.position.set(side * (sp.width * 0.48), 0.64, dAlong * q); segGrp.add(post); }
                 }
             });
 
-            if (s >= 2 && s <= SEGMENTS - 3 && s % 2 === 0) {
-                const side = (s % 4 === 0) ? 1 : -1;
+            if (s >= 6 && s <= SEGMENTS - 7 && s % 6 === 0) {
+                const side = (s % 12 === 0) ? 1 : -1;
                 const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.10, 4.4, 6), ironMat);
                 post.position.set(side * (sp.width * 0.46), 2.2, 0);
                 const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.42), lampBulbMat);
@@ -381,87 +297,6 @@ export function constrainToBridgeDeck(x, z, radius = 0.8) {
         }
     }
     return { x, z };
-}
-
-function buildTourBretagne(root, getTerrainY) {
-    const pos = wgs84ToLocal(-1.5581, 47.2176);
-    const y0 = getTerrainY(pos.x, pos.z);
-    const g = new THREE.Group();
-    g.position.set(pos.x, y0, pos.z);
-
-    const concrete = new THREE.MeshStandardMaterial({ color: '#a3aab4', roughness: 0.72, metalness: 0.12 });
-    const tbTex = getTourBretagnePair();
-    _tourBretagneGlassMat = new THREE.MeshStandardMaterial({
-        map: tbTex.map,
-        emissiveMap: tbTex.emissiveMap,
-        emissive: '#ffffff',
-        emissiveIntensity: 0.06,
-        roughness: 0.16,
-        metalness: 0.72
-    });
-    const nidGlassMat = new THREE.MeshStandardMaterial({
-        color: '#1e293b', emissive: '#fef3c7', emissiveIntensity: 0.25, roughness: 0.15, metalness: 0.75
-    });
-    const whiteNid = new THREE.MeshStandardMaterial({
-        color: '#f8fafc', emissive: '#fef3c7', emissiveIntensity: 0.14, roughness: 0.35, metalness: 0.15
-    });
-    const goldAccent = new THREE.MeshBasicMaterial({ color: '#fbbf24' });
-
-    const podTex = getTourPodiumPair();
-    _tourPodiumMat = new THREE.MeshStandardMaterial({ map: podTex.map, emissiveMap: podTex.emissiveMap, emissive: '#ffffff', emissiveIntensity: 0.2, roughness: 0.42, metalness: 0.18 });
-    setupMaterialForCsm(_tourPodiumMat);
-    const podium = new THREE.Mesh(new THREE.BoxGeometry(34, 18, 28), [_tourPodiumMat, _tourPodiumMat, concrete, concrete, _tourPodiumMat, _tourPodiumMat]);
-    podium.position.y = 7;
-    podium.castShadow = podium.receiveShadow = true;
-    // Marquises d'entrée + liserés lumineux + corniche haute, sur les quatre façades
-    const steel = new THREE.MeshStandardMaterial({ color: '#20252e', roughness: 0.35, metalness: 0.8 });
-    const ledWarm = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffd28a').multiplyScalar(2.2) });
-    [[0, 1, 34, 28], [Math.PI, 1, 34, 28], [Math.PI / 2, 1, 28, 34], [-Math.PI / 2, 1, 28, 34]].forEach(([ry, , faceW, depth]) => {
-        const f = new THREE.Group(); f.rotation.y = ry;
-        const z = depth / 2;
-        const canopy = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.28, 3.4), steel); canopy.position.set(0, 4.5, z + 1.7);
-        const led = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.07, 0.07), ledWarm); led.position.set(0, 4.34, z + 3.38);
-        const cornice = new THREE.Mesh(new THREE.BoxGeometry(faceW + 1.0, 0.55, 0.9), concrete); cornice.position.set(0, 15.9, z + 0.2);
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(faceW + 0.5, 0.9, 0.35), steel); plinth.position.set(0, 0.2, z + 0.12);
-        f.add(canopy, led, cornice, plinth);
-        for (let i = 0; i <= 5; i++) {
-            const pil = new THREE.Mesh(new THREE.BoxGeometry(0.75, 16.5, 0.6), concrete);
-            pil.position.set(-faceW / 2 + (faceW / 5) * i, 7.6, z + 0.2); f.add(pil);
-        }
-        g.add(f);
-    });
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(20, 112, 16), _tourBretagneGlassMat);
-    shaft.position.y = 58;
-    [-6.5, 0, 6.5].forEach(rx => {
-        const ribF = new THREE.Mesh(new THREE.BoxGeometry(1.5, 114, 17.0), concrete);
-        ribF.position.set(rx, 58, 0);
-        g.add(ribF);
-    });
-    [-4.5, 4.5].forEach(rz => {
-        const ribS = new THREE.Mesh(new THREE.BoxGeometry(21.0, 114, 1.5), concrete);
-        ribS.position.set(0, 58, rz);
-        g.add(ribS);
-    });
-
-    const upperCap = new THREE.Mesh(new THREE.BoxGeometry(24, 10, 20), concrete);
-    upperCap.position.y = 118;
-    const nidGlass = new THREE.Mesh(new THREE.CylinderGeometry(10.0, 9.2, 4.2, 24), nidGlassMat);
-    nidGlass.position.y = 124.8;
-    const nidCrown = new THREE.Mesh(new THREE.CylinderGeometry(10.6, 10.2, 4.2, 24), whiteNid);
-    nidCrown.position.y = 128.6;
-    const trimRing = new THREE.Mesh(new THREE.CylinderGeometry(10.8, 10.8, 0.7, 24), goldAccent);
-    trimRing.position.y = 122.8;
-
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.55, 19, 8), concrete);
-    spire.position.y = 140.0;
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.58, 10, 10), new THREE.MeshBasicMaterial({ color: '#ef4444' }));
-    beacon.position.y = 149.6;
-    _monumentAviationLights.push(beacon);
-
-    g.add(podium, shaft, upperCap, nidGlass, nidCrown, trimRing, spire, beacon);
-    registerMonumentGroup(g, root);
-    pushCol(pos.x, pos.z, 17.5, 14.5);
-    return pos;
 }
 
 function buildChateauDucs(root, getTerrainY) {
@@ -1127,41 +962,14 @@ function buildPassagePommeraye(root, getTerrainY) {
     return pos;
 }
 
-function buildLoireQuayParapets(root, getTerrainY) {
-    const pts = [
-        [-650, 354], [-590, 334], [-530, 314], [-470, 294], [-410, 304],
-        [-350, 314], [-290, 334], [-170, 364], [-50, 384], [130, 424], [310, 454]
-    ];
-    const stoneMat = new THREE.MeshStandardMaterial({ color: '#a8a29e', roughness: 0.88 });
-    const railMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.42, metalness: 0.72 });
-    const g = new THREE.Group();
-    for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i], b = pts[i + 1];
-        const dx = b[0] - a[0], dz = b[1] - a[1];
-        const len = Math.hypot(dx, dz);
-        const mx = (a[0] + b[0]) * 0.5, mz = (a[1] + b[1]) * 0.5;
-        const gy = Math.max(0.2, getTerrainY(mx, mz));
-        const yaw = Math.atan2(dx, dz);
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.95, len), stoneMat);
-        wall.position.set(mx, gy + 0.35, mz);
-        wall.rotation.y = yaw;
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, len), railMat);
-        rail.position.set(mx, gy + 0.92, mz);
-        rail.rotation.y = yaw;
-        g.add(wall, rail);
-    }
-    registerMonumentGroup(g, root);
-}
-
 export function buildNantesMonuments(root, getTerrainY) {
     _monumentColliders.length = 0;
     _monumentAviationLights.length = 0;
     _monumentUplightSpots.length = 0;
 
     createBridges(root, getTerrainY);
-    buildLoireQuayParapets(root, getTerrainY);
     const placed = {
-        tourBretagne: buildTourBretagne(root, getTerrainY),
+        tourBretagne: buildTour(root, getTerrainY, pushCol, (b) => _monumentAviationLights.push(b)),
         chateau: buildChateauDucs(root, getTerrainY),
         cathedrale: buildCathedrale(root, getTerrainY),
         grueJaune: buildGrueTitanJaune(root, getTerrainY),
@@ -1204,10 +1012,7 @@ export function tickNantesMonuments(tSec, playerPos = null, isNight = false, isG
     if (_elephantGroup) {
         _elephantGroup.rotation.y = Math.sin(tSec * 0.25) * 0.12;
     }
-    if (_tourBretagneGlassMat) {
-        _tourBretagneGlassMat.emissiveIntensity = isNight ? 1.15 : (isGolden ? 0.45 : 0.04);
-    }
-    if (_tourPodiumMat) _tourPodiumMat.emissiveIntensity = isNight ? 1.25 : (isGolden ? 0.85 : 0.16);
+    setTourNight(isNight, isGolden);
     if (_nearestMonumentLight && _monumentUplightSpots.length > 0 && playerPos) {
         let best = _monumentUplightSpots[0];
         let bestD = Infinity;

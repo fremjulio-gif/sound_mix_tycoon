@@ -96,6 +96,9 @@ export async function initCityPostFx(renderer, scene, camera, cityRoot = null) {
             }
         });
 
+        _pending.forEach((m) => setupMaterialForCsm(m));
+        _pending.clear();
+
         onQualityChange((nq) => {
             if (!_postState.csm) return;
             _postState.csm.maxFar = nq.shadowFar;
@@ -116,8 +119,11 @@ export async function initCityPostFx(renderer, scene, camera, cityRoot = null) {
     return _postState;
 }
 
+const _pending = new Set();
 export function setupMaterialForCsm(material) {
-    if (!material || _postState.fallback || !_postState.csm) return;
+    if (!material || _postState.fallback) return;
+    // Les ombres arrivent en différé : on garde la main sur les matériaux créés avant, même hors de la scène
+    if (!_postState.csm) { (Array.isArray(material) ? material : [material]).forEach((m) => _pending.add(m)); return; }
     if (Array.isArray(material)) {
         for (let i = 0; i < material.length; i++) setupMaterialForCsm(material[i]);
         return;

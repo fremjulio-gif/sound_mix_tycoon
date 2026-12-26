@@ -2034,7 +2034,7 @@ async function run() {
 }
 
 // Importable par les autres scripts (build_facades.mjs) sans relancer tout le pipeline
-export { MONUMENT_EXCLUSIONS, HALF_EXTENT, cleanRing, classifyBuildingStyle, l93ToLocal, lineParts, loadIgnOrthoSampler, makeMntSampler, normalizeRingWinding, polygonParts, signedAreaXZ, spatialHash01 };
+export { MONUMENT_EXCLUSIONS, wgs84ToL93, HALF_EXTENT, cleanRing, classifyBuildingStyle, l93ToLocal, lineParts, loadIgnOrthoSampler, makeMntSampler, normalizeRingWinding, polygonParts, signedAreaXZ, spatialHash01 };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     run().catch(err => {

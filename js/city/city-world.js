@@ -4,9 +4,10 @@ import { batchStaticMeshes, registerAllInstanced, updateInstancedLods } from './
 import { getQuality } from '../core/quality.js';
 import { makeBeamMaterial } from '../core/cine-pipeline.js';
 import { addGroundDetail, getPaving, makeLawnMaterial } from './city-materials.js';
+import { loadWaterEdge, shoreDistance, waterUniforms } from './water-edge.js';
 import { buildNantesTrees, updateNantesTrees } from './nantes-trees.js';
 import { buildTramStations, updateTramStations } from './tram-stations.js';
-import { areStreetsReady, loadNantesStreets, updateNantesStreets } from './nantes-streets.js';
+import { areStreetsReady, loadNantesStreets, roadDrop, roadMaskUniforms, updateNantesStreets } from './nantes-streets.js';
 import { loadNantesFacades, updateNantesFacades } from './nantes-facades.js';
 import {
     buildNantesMonuments,
@@ -42,9 +43,6 @@ const MAX_CONCURRENT_TILE_LOADS = 4;
 const _tileLoadQueue = [];
 let _inFlightLoads = 0;
 
-let _labelSignMesh = null;
-let _labelSignCanvas = null;
-let _labelSignTex = null;
 let _rivalSignMesh = null;
 let _rivalSignCanvas = null;
 let _rivalSignTex = null;
@@ -58,6 +56,7 @@ let _lampBulbMats = [];
 let _morrisPosterMat = null;
 let _waterMat = null;
 let _waterBumpTex = null;
+let _terrainMesh = null, _terrainTint = null;
 let _terrainMat = null;
 let _puddleMat = null;
 let _puddleInst = null;
@@ -94,8 +93,7 @@ const NANTES_LANDMARK_SPECS = [
         district: 'CENTRE · TOUR 44',
         pos: { x: -20.3, z: -516.9 },
         accentHex: '#fbbf24',
-        billboardTag: 'LABEL HQ · TOUR 44',
-        billboardKind: 'label'
+        billboardTag: 'LABEL HQ · TOUR 44'
     },
     {
         id: 'showcase_club',
@@ -196,8 +194,13 @@ export function sampleNantesMnt(x, z) {
 export function getCityGroundHeight(x, z) {
     const bridgeY = getBridgeElevation(x, z);
     if (bridgeY !== null) return bridgeY;
-    return Math.max(0.12, sampleNantesMnt(x, z) + 0.08);
+    return landHeight(x, z) - Math.max(0, roadDrop(x, z));
 }
+
+/** Altitude du terrain et des trottoirs, telle qu'affichée ; la chaussée est plus basse (roadDrop). */
+function landHeight(x, z) { return Math.max(0.12, sampleNantesMnt(x, z) + 0.08); }
+/** Idem, tablier des ponts compris : façades, rails du tram. */
+function deckHeight(x, z) { return getBridgeElevation(x, z) ?? landHeight(x, z); }
 
 function decodeWaterMask(wm) {
     if (!wm || !wm.b64) {
@@ -224,7 +227,8 @@ function isRawWaterBit(x, z) {
 export function isPointInWater(x, z) {
     if (getBridgeElevation(x, z) !== null) return false;
     if (!_waterMaskBytes) return sampleNantesMnt(x, z) <= 0.04;
-    return isRawWaterBit(x, z);
+    const shore = shoreDistance(x, z);
+    return shore !== null ? shore > 0.1 : isRawWaterBit(x, z);
 }
 
 function makeScaledCanvasTexture(canvas, isSrgb, rx = 1, ry = 1) {
@@ -932,7 +936,7 @@ function getMaterialLibrary() {
             polygonOffsetUnits: -4
         }),
         mat_water: _waterMat,
-        mat_park: makeLawnMaterial(-1)
+        mat_park: makeLawnMaterial(-1, roadMaskUniforms)
     };
     addGroundDetail(_matLibrary.mat_road, 1);
     addGroundDetail(_matLibrary.mat_road_cobble, 0, { tile: getPaving('sett').tile });
@@ -1086,9 +1090,7 @@ function paintDynamicBillboard(canvas, tex, topTag, mainText, accentHex) {
 export function refreshCityDynamicSigns() {
     if (!_cityBuilt) return;
     const st = (typeof globalThis.state === 'object' && globalThis.state) ? globalThis.state : {};
-    const labelName = (st.labelName && String(st.labelName).trim()) ? st.labelName : '42E RECORDS';
     const rivalName = (st.rivalState && st.rivalState.name) ? st.rivalState.name : 'KROWN // 808';
-    paintDynamicBillboard(_labelSignCanvas, _labelSignTex, 'LABEL HQ · TOUR 44', labelName, '#fbbf24');
     paintDynamicBillboard(_rivalSignCanvas, _rivalSignTex, 'QG RIVAL · QUAI DE LA BASSE', rivalName, '#fb7185');
     if (typeof window._refreshCityBillboards === 'function') {
         window._refreshCityBillboards();
@@ -1104,10 +1106,7 @@ function buildMntTerrainMesh(root) {
     geo.rotateX(-Math.PI / 2);
     for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) {
         const vx = ix * 50 - 1400, vz = iz * 50 - 1400;
-        let h = (heightsDm[iz * n + ix] * 0.1) - 0.05;
-        const nearWater = isRawWaterBit(vx, vz) || (h < 0.34 && (isRawWaterBit(vx + 10, vz) || isRawWaterBit(vx - 10, vz) || isRawWaterBit(vx, vz + 10) || isRawWaterBit(vx, vz - 10)));
-        if (nearWater) h = Math.min(h, -1.4);
-        coarse[iz * n + ix] = h;
+        coarse[iz * n + ix] = heightsDm[iz * n + ix] * 0.1;
     }
 
     const pos = geo.attributes.position;
@@ -1115,6 +1114,8 @@ function buildMntTerrainMesh(root) {
     const lowCol = new THREE.Color('#a19d96');
     const midCol = new THREE.Color('#b9b4ab');
     const highCol = new THREE.Color('#c9c4ba');
+    const tintAt = (h) => (h < 1.2 ? lowCol : (h < 6.0 ? midCol : highCol));
+    _terrainTint = (x, z) => tintAt(sampleNantesMnt(x, z)).toArray();
 
     for (let i = 0; i < pos.count; i++) {
         const vx = pos.getX(i);
@@ -1122,9 +1123,10 @@ function buildMntTerrainMesh(root) {
         const fx = Math.min(n - 1.001, Math.max(0, (vx + 1400) / 50)), fz = Math.min(n - 1.001, Math.max(0, (vz + 1400) / 50));
         const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz, k = iz * n + ix;
         const h = (coarse[k] * (1 - tx) + coarse[k + 1] * tx) * (1 - tz) + (coarse[k + n] * (1 - tx) + coarse[k + n + 1] * tx) * tz;
-        pos.setY(i, h);
+        // Même altitude que le joueur et la voirie ; l'eau est découpée au pixel par le shader, le quai fait le mur
+        pos.setY(i, Math.max(0.12, h + 0.08));
 
-        const c = h < 1.2 ? lowCol : (h < 6.0 ? midCol : highCol);
+        const c = tintAt(h);
         colors[i * 3] = c.r;
         colors[i * 3 + 1] = c.g;
         colors[i * 3 + 2] = c.b;
@@ -1141,9 +1143,11 @@ function buildMntTerrainMesh(root) {
         roughness: 0.90,
         metalness: 0.05
     });
-    addGroundDetail(_terrainMat, 0, { tile: cobble.tile, core: true });
+    addGroundDetail(_terrainMat, 0, { tile: cobble.tile, core: true, water: waterUniforms });
     setupMaterialForCsm(_terrainMat);
-    const terrainMesh = new THREE.Mesh(geo, _terrainMat);
+    const terrainMesh = _terrainMesh = new THREE.Mesh(geo, _terrainMat);
+    terrainMesh.position.y = -0.13; // remonté une fois les rues détaillées en place
+    terrainMesh.userData.dynamic = true;
     terrainMesh.receiveShadow = true;
     root.add(terrainMesh);
 
@@ -1207,80 +1211,6 @@ function buildOsmPropsInstances(root) {
 
     // 1. Enrich urban tree alignments (Cours 50-Otages, Feydeau, Quai de la Fosse, Commerce, Chateau, Jardin des Plantes)
     const rawTrees = Array.isArray(trees) ? trees.map(t => [...t]) : [];
-    const tileCollidersAll = [];
-    if (Array.isArray(_manifest.tiles)) {
-        for (const tm of _manifest.tiles) {
-            if (Array.isArray(tm.colliders)) {
-                for (let ci = 0; ci < tm.colliders.length; ci++) tileCollidersAll.push(tm.colliders[ci]);
-            }
-        }
-    }
-    const occupiedTreeCells = new Map();
-    const regTreeCell = (tx, tz) => {
-        const k = `${Math.floor(tx / 8)},${Math.floor(tz / 8)}`;
-        if (!occupiedTreeCells.has(k)) occupiedTreeCells.set(k, []);
-        occupiedTreeCells.get(k).push([tx, tz]);
-    };
-    rawTrees.forEach(t => regTreeCell(t[0], t[1]));
-    const isClearStaticTree = (tx, tz) => {
-        if (Math.abs(tx) > 1340 || Math.abs(tz) > 1340) return false;
-        if (isPointInWater(tx, tz) || sampleNantesMnt(tx, tz) < 0.25) return false;
-        for (let ci = 0; ci < tileCollidersAll.length; ci++) {
-            const c = tileCollidersAll[ci];
-            if (tx >= c.minX - 3.6 && tx <= c.maxX + 3.6 && tz >= c.minZ - 3.6 && tz <= c.maxZ + 3.6) return false;
-        }
-        const gx = Math.floor(tx / 8), gz = Math.floor(tz / 8);
-        for (let dx = -1; dx <= 1; dx++) {
-            for (let dz = -1; dz <= 1; dz++) {
-                const arr = occupiedTreeCells.get(`${gx + dx},${gz + dz}`);
-                if (!arr) continue;
-                for (let k = 0; k < arr.length; k++) {
-                    if (Math.hypot(arr[k][0] - tx, arr[k][1] - tz) < 7.5) return false;
-                }
-            }
-        }
-        return true;
-    };
-    const pushExtraTrees = (pts, spIdx, hScale) => {
-        for (const [tx, tz] of pts) {
-            if (rawTrees.length >= 2450) break;
-            if (isClearStaticTree(tx, tz)) {
-                rawTrees.push([tx, tz, spIdx, hScale]);
-                regTreeCell(tx, tz);
-            }
-        }
-    };
-    // Cours des 50-Otages & Tour Bretagne boulevards (Platanus / Tilia)
-    const c50 = [];
-    for (let z = -560; z <= -340; z += 18) {
-        c50.push([78, z], [108, z]);
-    }
-    pushExtraTrees(c50, 0, 1.15);
-    // Square Feydeau & Cours Franklin Roosevelt (Magnolia & Tilia)
-    const feyTrees = [];
-    for (let x = 135; x <= 305; x += 18) {
-        feyTrees.push([x, 14], [x, 48]);
-    }
-    pushExtraTrees(feyTrees, 2, 0.92);
-    // Quai de la Fosse alignment (Platanus)
-    const qfTrees = [];
-    for (let x = -540; x <= -240; x += 20) qfTrees.push([x, 282]);
-    pushExtraTrees(qfTrees, 0, 1.18);
-    // Esplanade Chateau / Miroir d'Eau / Place du Commerce perimeter / Bouffay edge
-    const plazaPerimeter = [];
-    for (let z = -390; z <= -305; z += 18) plazaPerimeter.push([524, z], [592, z]);
-    for (let z = -88; z <= -24; z += 16) plazaPerimeter.push([-38, z], [12, z]);
-    plazaPerimeter.push([316, -196], [316, -216], [356, -196], [356, -216]);
-    pushExtraTrees(plazaPerimeter, 1, 1.05);
-    // Jardin des Plantes lush groves (Magnolia + Oaks + Planes)
-    const jdpPts = [];
-    for (let x = 1105; x <= 1255; x += 16) {
-        for (let z = -755; z <= -625; z += 16) {
-            if (Math.hypot(x - 1165, z + 690) < 16) continue; // Keep central pond open
-            jdpPts.push([x + ((z % 7) - 3), z + ((x % 7) - 3)]);
-        }
-    }
-    pushExtraTrees(jdpPts, 2, 1.12);
 
     // 1b. Realistic Proportional Nantes Trees (10-18m Architectural Scale + 5 Limbs + Stratified Foliage)
     if (rawTrees.length > 0) {
@@ -1292,7 +1222,7 @@ function buildOsmPropsInstances(root) {
             const lawn = (tx > 940 && tz < -500) || (tx >= 120 && tx <= 320 && tz >= 5 && tz <= 65) || (tz > 580 && tx < -440);
             dummy.rotation.set(0, i * 1.15, 0);
             dummy.scale.setScalar(lawn ? 0.001 : 1);
-            dummy.position.set(tx, sampleNantesMnt(tx, tz) - 0.11, tz);
+            dummy.position.set(tx, sampleNantesMnt(tx, tz) - 0.03, tz);
             dummy.updateMatrix();
             grateInst.setMatrixAt(i, dummy.matrix);
         });
@@ -1712,7 +1642,7 @@ function buildOsmPropsInstances(root) {
         setupMaterialForCsm(mhMat);
         const mhInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.36, 0.36, 0.025, 12), mhMat, manholes.length);
         manholes.forEach(([mx, mz], i) => {
-            const gy = sampleNantesMnt(mx, mz) + 0.155;
+            const gy = sampleNantesMnt(mx, mz) - 0.052;
             dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
             dummy.position.set(mx, gy, mz); dummy.updateMatrix(); mhInst.setMatrixAt(i, dummy.matrix);
         });
@@ -1906,15 +1836,7 @@ function buildLandmarkSignages(root) {
             if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
             paintDynamicBillboard(c, tex, spec.billboardTag, spec.title, spec.accentHex);
 
-            if (spec.billboardKind === 'label') {
-                _labelSignCanvas = c;
-                _labelSignTex = tex;
-                const mesh = new THREE.Mesh(new THREE.PlaneGeometry(18, 4.5), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
-                const tbPos = wgs84ToLocal(-1.5581, 47.2176);
-                mesh.position.set(tbPos.x, gy + 24, tbPos.z + 15.2);
-                _labelSignMesh = mesh;
-                root.add(mesh);
-            } else if (spec.billboardKind === 'rival') {
+            if (spec.billboardKind === 'rival') {
                 _rivalSignCanvas = c;
                 _rivalSignTex = tex;
                 const mesh = new THREE.Mesh(new THREE.PlaneGeometry(11, 2.75), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
@@ -1967,7 +1889,7 @@ function pumpTileLoadQueue() {
                             const name = obj.material && obj.material.name;
                             if (name && matLib[name]) obj.material = matLib[name];
                             if (GROUND_MATS.has(name)) faceUp(obj.geometry);
-                            if (name === 'mat_park') obj.position.y -= 0.045; // les pelouses passent sous la voirie
+                            if (name === 'mat_park') obj.position.y += 0.03; // posées sur le terrain, écartées des rues par le shader
                             if (name === 'mat_water') obj.name = 'NantesWaterSurface';
                             obj.receiveShadow = true;
                             obj.castShadow = (
@@ -2172,8 +2094,8 @@ export function buildCityWorld(scene) {
             decodeWaterMask(manifest.waterMask);
             _manifestLoaded = true;
             buildMntTerrainMesh(root);
-            buildNantesMonuments(_monumentGroup, (x, z) => sampleNantesMnt(x, z));
-            buildNantesPlazas(root, (x, z) => sampleNantesMnt(x, z));
+            buildNantesMonuments(_monumentGroup, (x, z) => sampleNantesMnt(x, z) + 0.12);
+            buildNantesPlazas(root, (x, z) => sampleNantesMnt(x, z) + 0.11);
             buildOsmPropsInstances(root);
             optimizeStaticCity(root);
             // Petit mobilier : son ombre ne se voit pas, mais coûte trois rendus par objet
@@ -2182,8 +2104,9 @@ export function buildCityWorld(scene) {
                 if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
                 if (o.geometry.boundingSphere.radius < 0.75) o.castShadow = false;
             });
-            loadNantesStreets(root, sampleNantesMnt, _terrainMat, getCityGroundHeight).then(hideTileRoads);
-            loadNantesFacades(root, getCityGroundHeight);
+            loadWaterEdge(root, landHeight);
+            loadNantesStreets(root, deckHeight, _terrainMat, _terrainMesh, _terrainTint).then(hideTileRoads);
+            loadNantesFacades(root, deckHeight);
 
             _tileRecords.clear();
             for (const tm of (manifest.tiles || [])) {
@@ -2204,7 +2127,6 @@ export function buildCityWorld(scene) {
                 b.ring.position.y = gy + 0.12;
                 b.beam.position.y = gy + 11.0;
             });
-            if (_labelSignMesh) _labelSignMesh.position.y = sampleNantesMnt(_labelSignMesh.position.x, _labelSignMesh.position.z) + 24;
             if (_rivalSignMesh) _rivalSignMesh.position.y = sampleNantesMnt(_rivalSignMesh.position.x, _rivalSignMesh.position.z) + 12;
 
             const pose = (typeof window._getCityPose === 'function') ? window._getCityPose() : { x: -20.3, z: -512.0 };
@@ -2307,7 +2229,7 @@ export function updateCityEnvironment(tSec, playerPos) {
         const cam = globalThis.camera ? globalThis.camera.position : playerPos;
         updateInstancedLods(cam.x, cam.z, getQuality().dist);
         updateNantesFacades(cam.x, cam.z, hr);
-        updateNantesStreets(cam.x, cam.z, _rainIntensity);
+        updateNantesStreets(cam.x, cam.z, _rainIntensity, tSec);
         updateTramStations(hr, cam.x, cam.z);
         updateNantesTrees(cam.x, cam.z, getQuality().dist);
     }

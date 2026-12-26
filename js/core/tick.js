@@ -273,11 +273,10 @@
                 const dist = currentRoomAvatar.position.distanceTo(doorPos);
                 
                 const doorBtn = document.getElementById('door-action-btn');
-                const doorReady = parseInt(state.cooldowns?.doorTimeReady, 10) || 0;
-                const canPlayDoor = getTotalMins() >= doorReady;
 
-                // Si l'avatar est à moins de 2.5 unités de distance, que le cooldown est fini et qu'aucun event n'est en cours :
-                if (dist < 2.5 && canPlayDoor && !state.isEventActive && !state.isSleeping && !state.isSitting) {
+                // Seulement dans la chambre, près de la porte et hors événement (sortir en ville n'a pas de délai)
+                const inRoom = window.activeStudioLocation === 'bedroom' && !document.body.classList.contains('city-active');
+                if (inRoom && dist < 2.5 && !state.isEventActive && !state.isSleeping && !state.isSitting) {
                     doorBtn.classList.remove('hidden');
                 } else {
                     doorBtn.classList.add('hidden');
