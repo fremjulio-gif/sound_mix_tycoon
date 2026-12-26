@@ -1,135 +1,20 @@
 import { THREE } from '../core/libs.js';
 import { setRiders } from './crowd.js';
 import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
+import { HALF, bodyParts, doorsOf as doorsAt, rake, setBodyLight } from './tram-body.js';
 
 /**
- * Nouveau tramway nantais (Citadis à 7 caisses, 47 m), modélisé d'après photos : vert sapin brillant, toit et montant
- * de cabine blancs en biais, grand pare-brise bombé, LED hexagonales blanches / rouges, liseré à la couleur de la ligne.
- * Logo fictif « Sonolib ». Coque = grille (hauteur x pourtour) ; le shader découpe les baies, un vitrage teinté les ferme,
- * et l'on voit au travers un vrai intérieur : sièges, barres, plafonnier, poste de conduite, voyageurs.
+ * Tramway nantais (Citadis à 7 caisses, 47 m). La carrosserie vient de tram-body.js ; ici : intérieur, portes, toit,
+ * soufflets, pantographe, conduite, stations et son.
  */
 // Types : 0 caisse à fenêtres (bogie), 1 caisse à portes, 2 cabine avant, 3 cabine arrière
-const LEN = [4.9, 6.6, 8.6, 8.6], ORDER = [2, 0, 1, 0, 1, 0, 3], GAP = 0.34, HALF = 1.2, FLOOR = 0.36;
+const LEN = [4.9, 6.6, 8.6, 8.6], ORDER = [2, 0, 1, 0, 1, 0, 3], GAP = 0.34, FLOOR = 0.36;
 const V_MAX = 11.8, A_BRAKE = 1.15, A_GO = 0.95, DWELL = 7.5, DETAIL_R = 78, RIDER_R = 46;
 export const TRAM_LENGTH = ORDER.reduce((a, k) => a + LEN[k], 0) + GAP * 6;
 const _t = { mats: null, geos: {}, night: { value: 0 }, inside: { value: 0.2 }, brake: { value: 0 }, audio: null };
 const cached = (k, f) => _t.geos[k] || (_t.geos[k] = f());
 
-// Portes : centre (distance depuis l'avant de la caisse), demi-largeur 0,66 m
-const doorsOf = (k) => k === 1 ? [LEN[1] / 2 - 2.1, LEN[1] / 2 + 2.1] : (k >= 2 ? [3.75, 6.9] : []);
-const rake = (y) => 0.85 * Math.max(0, Math.min(1, (y - 0.55) / 2.9)) + Math.max(0, 0.55 - y) * 0.35 + 0.30 * Math.pow(Math.max(0, (y - 3.0) / 0.45), 2);
-const BOW = 0.58;
-
-function halfWidth(y) {
-    const P = [[0.20, 1.10], [0.34, 1.185], [0.55, 1.2], [2.60, 1.2], [2.85, 1.175], [3.05, 1.10], [3.20, 0.97], [3.32, 0.78], [3.40, 0.52], [3.44, 0.26], [3.45, 0]];
-    for (let i = 1; i < P.length; i++) if (y <= P[i][0]) { const t = (y - P[i - 1][0]) / (P[i][0] - P[i - 1][0]); return P[i - 1][1] + (P[i][1] - P[i - 1][1]) * t; }
-    return 0;
-}
-/** aT = (t, y, b, type) : |t| < 1 sur la face avant, 1 + distance au montant sur les flancs ; b = distance à l'extrémité avant. */
-function shellGeometry(kind) {
-    const L = LEN[kind], ys = [0.20, 0.34, 0.55, 0.80, 1.05, 1.30, 1.60, 1.90, 2.20, 2.45, 2.60, 2.75, 2.85, 2.95, 3.05, 3.13, 3.20, 3.27, 3.32, 3.37, 3.40, 3.43, 3.45], cab = kind >= 2;
-    const pos = [], at = [], idx = [];
-    const strips = cab ? [null] : [1, -1];
-    for (const side of strips) {
-        const base = pos.length / 3; let cols = 0;
-        for (const y of ys) {
-            const hw = halfWidth(y), path = [], zS = L / 2 - rake(y) - BOW;
-            const flank = (s, rev) => { const f = cab ? [0, 0.25, 0.5, 0.7, 0.85, 1] : [0, 0.5, 1], q = f.map((k) => { const z = -L / 2 + ((cab ? zS : L / 2) + L / 2) * k; return [s * hw, z, s * (1 + (cab ? zS : L / 2) - z)]; }); return rev ? q.reverse() : q; };
-            if (cab) {
-                path.push(...flank(1, false));
-                for (let i = 1; i < 24; i++) { const th = (0.5 - i / 24) * Math.PI, sn = Math.sin(th), cs = Math.cos(th); path.push([hw * Math.sign(sn) * Math.pow(Math.abs(sn), 0.72), zS + BOW * Math.pow(cs, 0.95) * (0.35 + 0.65 * hw / HALF), 1 - 2 * i / 24]); }
-                path.push(...flank(-1, true));
-            } else path.push(...flank(side, side < 0));
-            cols = path.length;
-            for (const [x, z, t] of path) { pos.push(x, y, z); at.push(t, y, L / 2 - z, kind); }
-        }
-        for (let r = 0; r < ys.length - 1; r++) for (let c = 0; c < cols - 1; c++) { const a = base + r * cols + c, b = a + 1, d = a + cols, e = d + 1; idx.push(a, b, d, b, e, d); }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aT', new THREE.Float32BufferAttribute(at, 4)); g.setIndex(idx); g.computeVertexNormals();
-    const n = g.attributes.normal, p = g.attributes.position; let s = 0; for (let i = 0; i < p.count; i++) s += n.getX(i) * p.getX(i);
-    if (s < 0) { const ix = g.index.array; for (let i = 0; i < ix.length; i += 3) { const q = ix[i]; ix[i] = ix[i + 1]; ix[i + 1] = q; } g.computeVertexNormals(); }
-    return g;
-}
-
-const LAYOUT = `
-varying vec4 vT; varying vec3 vLP; uniform float uNight, uBrake; uniform vec3 uAccent;
-float rr(vec2 p, vec2 c, vec2 h, float r){ vec2 d = abs(p - c) - h + r; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r; }
-float ed(float d){ float w = max(fwidth(d), 0.0008); return 1.0 - smoothstep(-w, w, d); }
-float rakeOf(float y){ return 0.85 * clamp((y - 0.55) / 2.9, 0.0, 1.0); }
-float whiteEdge(float y){ return mix(1.50, 2.78, (y - 0.30) / 2.5); }
-/** Distances signées : x fenêtres, y portes, z pare-brise, w vitre latérale du conducteur. */
-vec4 bays(){
-    float t = vT.x, y = vT.y, b = vT.z, k = vT.w, sd = step(1.0, abs(t)); vec4 d = vec4(9.0);
-    if (k < 0.5) { float z = abs(b - 2.45); d.x = rr(vec2(z, y), vec2(1.13, 1.83), vec2(1.03, 0.81), 0.09); }
-    else if (k < 1.5) { float z = b - 3.3; d.x = rr(vec2(z, y), vec2(0.0, 1.83), vec2(1.22, 0.81), 0.09); d.y = rr(vec2(abs(z), y), vec2(2.1, 1.50), vec2(0.655, 1.14), 0.07); }
-    else if (sd > 0.5) {
-        d.x = rr(vec2(b, y), vec2(5.325, 1.83), vec2(0.72, 0.81), 0.09); d.y = min(rr(vec2(b, y), vec2(3.75, 1.50), vec2(0.655, 1.14), 0.07), rr(vec2(b, y), vec2(6.9, 1.50), vec2(0.655, 1.14), 0.07));
-        float a = rakeOf(y) + 0.58 + 0.15 - b, c = b - whiteEdge(y) + 0.20; d.w = max(max(a, c), max(1.46 - y, y - 2.70));
-    } else { float at = abs(t), top = 2.97 - 0.30 * pow(smoothstep(0.55, 0.92, at), 2.0); d.z = max(max((at - 0.89) * 1.25, 1.33 - y), y - top); }
-    return d;
-}
-vec2 hexC(vec2 p){ const vec2 r = vec2(1.0, 1.7320508); vec2 h = r * 0.5, a = mod(p, r) - h, b = mod(p - h, r) - h; return dot(a, a) < dot(b, b) ? a : b; }
-float hexD(vec2 p){ p = abs(p); return max(dot(p, vec2(0.5, 0.8660254)), p.x); }
-`;
-const VERT = (s) => 'attribute vec4 aT; varying vec4 vT; varying vec3 vLP;\n' + s.replace('#include <begin_vertex>', '#include <begin_vertex>\n vT = aT; vLP = position;');
-
-/** near : baies découpées, intérieur visible. Sinon vitrage opaque sombre (rames lointaines). */
-function shellMaterial(accent, near) {
-    const m = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.2, metalness: 0, clearcoat: 0.9, clearcoatRoughness: 0.05, side: near ? THREE.DoubleSide : THREE.FrontSide });
-    m.onBeforeCompile = (s) => {
-        s.uniforms.uNight = _t.night; s.uniforms.uBrake = _t.brake; s.uniforms.uAccent = { value: accent }; s.uniforms.uInside = _t.inside;
-        s.vertexShader = VERT(s.vertexShader);
-        s.fragmentShader = LAYOUT + 'uniform float uInside; float gR; vec3 gE;\n' + s.fragmentShader.replace('#include <color_fragment>', `
-            {
-                vec4 d = bays(); float t = vT.x, at = abs(t), y = vT.y, b = vT.z, k = vT.w, cab = step(1.5, k), hole = min(min(d.x, d.y), min(d.z, d.w));
-                ${near ? 'if (hole < 0.0) discard;' : ''}
-                vec3 green = vec3(0.010, 0.066, 0.043), white = vec3(0.74, 0.76, 0.75), black = vec3(0.010, 0.011, 0.012), c = green;
-                gR = 0.20; gE = vec3(0.0); float front = 1.0 - step(1.0, at);
-                float joint = 1.0 - smoothstep(0.004, 0.009, abs(y - 0.98)); c *= 1.0 - 0.45 * joint * (1.0 - front);
-                c = mix(c, vec3(0.020, 0.050, 0.040), ed(2.86 - y));                                         // toits des caisses centrales
-                if (cab > 0.5) {
-                    float w = ed(2.80 - y); if (front < 0.5) w = max(w, ed(b - whiteEdge(y))); else w = max(w, max(ed((0.905 - at) * 1.25) * ed(0.36 - y), ed(3.21 - y)));
-                    c = mix(c, white, w);
-                    if (front > 0.5) {
-                        float in1 = ed((at - 0.905) * 1.25); c = mix(c, black, in1 * ed(1.28 - y) * ed(y - 3.21 + 0.24 * pow(smoothstep(0.6, 0.92, at), 2.0)));
-                        float ring = ed(abs(y - (3.105 - 0.23 * pow(smoothstep(0.50, 0.92, at), 2.0))) - 0.026) * ed((at - 0.86) * 1.25);
-                        c = mix(c, uAccent, ring); gE += uAccent * ring * (1.3 + 3.2 * uNight);
-                        // bandeau de LED hexagonales, plus grosses vers les angles
-                        float band = in1 * ed(0.79 - y) * ed(y - 1.27); c = mix(c, black, band); gR = mix(gR, 0.12, band);
-                        vec2 p = vec2(t * 1.32, y) / 0.092; float sz = mix(0.20, 0.45, smoothstep(0.05, 0.80, at)), hx = hexD(hexC(p)) - sz; float led = band * (1.0 - smoothstep(-0.03, 0.03, hx)) * ed(0.83 - y) * ed(y - 1.23);
-                        vec3 lc = k > 2.5 ? vec3(1.0, 0.025, 0.02) * (1.6 + 2.6 * uBrake + 1.6 * uNight) : vec3(1.0, 0.97, 0.90) * (1.7 + 4.2 * uNight);
-                        c = mix(c, k > 2.5 ? vec3(0.5, 0.01, 0.01) : vec3(0.8), led); gE += lc * led;
-                    }
-                }
-                float rim = ed(hole - 0.035); c = mix(c, black, rim);                                           // joints de vitrage
-                c = mix(c, black, ed(y - 0.33)); gR = mix(gR, 0.75, ed(y - 0.33));
-                gR = mix(gR, 0.42, ed(2.95 - y) * (1.0 - front));
-                ${near ? `if (!gl_FrontFacing) { c = y > 2.66 ? vec3(0.62) : (y < 1.0 ? vec3(0.20, 0.22, 0.22) : vec3(0.42, 0.44, 0.43)); gR = 0.7; gE = c * uInside; }`
-                    : `float gl = ed(hole); c = mix(c, vec3(0.012, 0.022, 0.019), gl); gR = mix(gR, 0.04, gl); gE += vec3(1.0, 0.86, 0.66) * gl * (1.0 - front) * uNight * (0.35 + 0.5 * smoothstep(1.4, 2.6, y));`}
-                diffuseColor.rgb = c;
-            }`)
-            .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gR;')
-            .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gE;');
-    };
-    m.customProgramCacheKey = () => `citadis-${near ? 'n' : 'f'}`;
-    setupMaterialForCsm(m);
-    return m;
-}
-/** Vitrage teinté : le reflet s'ajoute en entier, l'intérieur est assombri par la teinte. */
-function glassMaterial(leaf) {
-    const m = new THREE.MeshStandardMaterial({ color: '#020605', roughness: 0.03, metalness: 0, transparent: true, depthWrite: false, opacity: 0.955, envMapIntensity: 0.75, premultipliedAlpha: true });
-    m.onBeforeCompile = (s) => {
-        s.uniforms.uNight = _t.night; s.uniforms.uBrake = _t.brake; s.uniforms.uAccent = { value: new THREE.Color() };
-        if (!leaf) {
-            s.vertexShader = VERT(s.vertexShader);
-            s.fragmentShader = LAYOUT + s.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.rgb = vec3(0.006, 0.013, 0.010); vec4 bd = bays(); if (min(bd.x, min(bd.z, bd.w)) > 0.004) discard; diffuseColor.a = mix(bd.z < 0.004 ? 0.62 : 0.955, bd.z < 0.004 ? 0.42 : 0.70, uNight);');
-        }
-        s.fragmentShader = s.fragmentShader.replace('#include <premultiplied_alpha_fragment>', '').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.specularColor = vec3(0.055, 0.064, 0.060);');
-    };
-    m.customProgramCacheKey = () => `citadis-glass-${leaf ? 1 : 0}`;
-    return m;
-}
+const doorsOf = (k) => doorsAt(k, LEN[k]);
 
 // --- Éléments en volume -----------------------------------------------------------
 function build(list) { // ['b', x,y,z, sx,sy,sz, couleur, rx, rz] boîte ; ['c', x,y,z, rayon, hauteur, couleur, rx, rz] tube
@@ -148,7 +33,7 @@ function places(kind) {
     const sit = [], stand = [], L = LEN[kind], X = [-0.90, -0.45, 0.45, 0.90], row = (z, yaw, xs = X) => xs.forEach((x) => sit.push([x, z, yaw]));
     if (kind === 0) { row(-1.78, 0); row(-0.42, Math.PI); row(0.42, 0); row(1.78, Math.PI); stand.push([0.02, 0, 0.4], [-0.05, -1.2, 2.6]); }
     if (kind === 1) { row(-0.80, 0); row(0.80, Math.PI); stand.push([-0.5, 1.9, 1.3], [0.45, 2.2, -1.9], [0.5, -2.0, -1.2], [-0.4, -2.3, 1.8], [0, 2.7, 3.0]); }
-    if (kind >= 2) { const z = L / 2 - 5.325; row(z - 0.55, 0, [-0.90, 0.90]); row(z + 0.55, Math.PI, [-0.90, 0.90]); row(-L / 2 + 0.55, 0); stand.push([-0.45, L / 2 - 3.8, 1.2], [0.5, L / 2 - 3.5, -2.2], [0.4, L / 2 - 6.9, -1.4], [0, L / 2 - 5.3, 0.3]); }
+    if (kind >= 2) { const z = L / 2 - 6.15; row(z - 0.45, 0, [-0.90, 0.90]); row(z + 0.45, Math.PI, [-0.90, 0.90]); row(L / 2 - 3.35, 0, [-0.90, 0.90]); stand.push([-0.45, L / 2 - 4.7, 1.2], [0.5, L / 2 - 4.5, -2.2], [0.4, L / 2 - 7.6, -1.4], [0, L / 2 - 7.4, 0.3]); }
     return { sit, stand };
 }
 function interiorGeometry(kind) {
@@ -170,10 +55,10 @@ function interiorGeometry(kind) {
 function glowGeometry(kind) { const L = LEN[kind], cab = kind >= 2, zl = L - (cab ? 2.8 : 0.3), zc = cab ? -1.3 : 0; return build([-0.42, 0.42].map((x) => ['b', x, 2.712, zc, 0.10, 0.02, zl, '#ffffff'])); }
 function detailGeometry(kind) {
     const A = [], L = LEN[kind], dk = '#17191a', bog = (z) => { for (const s of [-1, 1]) { A.push(['b', s * 0.95, 0.30, z, 0.12, 0.26, 2.0, '#1b1d1e']); for (const w of [-0.92, 0.92]) A.push(['c', s * 0.74, 0.30, z + w, 0.29, 0.13, '#54585b', 0, Math.PI / 2]); } };
-    if (kind === 0) { bog(0); A.push(['b', 0, 3.46, 0, 1.55, 0.16, 3.7, '#28302d']); }
+    if (kind === 0) { bog(0); A.push(['b', 0, 3.47, 0, 1.5, 0.14, 3.6, '#39423f'], ['b', 0, 3.57, 0.7, 1.1, 0.10, 1.2, '#2a302e']); }
     if (kind === 1) A.push(['b', 0, 3.46, 0, 1.5, 0.18, 5.2, '#2d3532'], ['b', 0, 3.57, -1.1, 1.2, 0.08, 1.7, '#3b4441']);
     if (kind >= 2) {
-        bog(L / 2 - 5.3); A.push(['b', 0, 3.45, -0.9, 1.45, 0.16, 5.6, '#cfd3d0'], ['b', 0, 0.22, L / 2 - 0.95, 1.7, 0.16, 0.7, dk]);
+        bog(L / 2 - 5.3); A.push(['b', 0, 3.47, -1.0, 1.50, 0.18, 5.4, '#e9ebe9'], ['b', 0, 3.60, -2.2, 1.2, 0.09, 1.8, '#dfe2e0'], ['b', 0, 0.22, L / 2 - 0.95, 1.7, 0.16, 0.7, dk]);
         for (const s of [-1, 1]) A.push(['b', s * 1.27, 2.42, L / 2 - 1.42, 0.16, 0.26, 0.09, dk], ['b', s * 1.20, 2.60, L / 2 - 1.42, 0.10, 0.04, 0.05, dk]);
         // essuie-glace
         A.push(['b', -0.30, 1.76, L / 2 - 0.335, 0.025, 0.95, 0.025, '#0b0c0d', -0.28, -0.32], ['b', -0.10, 1.38, L / 2 - 0.25, 0.10, 0.06, 0.05, '#0b0c0d']);
@@ -192,10 +77,10 @@ function bellowsGeometry() {
 function leafGeometry(kind, side, h, glass) {
     const L = LEN[kind], A = [], x = side * (HALF - 0.012), G = { pos: [], nor: [], idx: [] };
     for (const d of doorsOf(kind)) {
-        const z = L / 2 - d + h * 0.325, y0 = 0.40, y1 = 2.62, w = 0.63, m = '#0d1a16';
+        const z = L / 2 - d + h * 0.33, y0 = 0.40, y1 = 2.70, w = 0.64, m = '#0a0d0c';
         if (!glass) {
             A.push(['b', x, (y0 + y1) / 2, z - w / 2 + 0.03, 0.035, y1 - y0, 0.06, m], ['b', x, (y0 + y1) / 2, z + w / 2 - 0.03, 0.035, y1 - y0, 0.06, m], ['b', x, y1 - 0.05, z, 0.035, 0.10, w, m], ['b', x, y0 + 0.07, z, 0.035, 0.14, w, m], ['b', x, 1.02, z, 0.036, 0.05, w, m],
-                ['b', x + side * 0.012, 1.22, z - h * 0.16, 0.03, 0.10, 0.20, '#dfe5e2'], ['b', x + side * 0.018, 1.22, z - h * 0.16, 0.03, 0.045, 0.12, '#1fae63'], ['c', x - side * 0.05, 1.45, z - h * 0.24, 0.014, 0.9, '#e3b81f']);
+                ['b', x + side * 0.012, 1.22, z - h * 0.17, 0.02, 0.09, 0.13, '#cfd4d2'], ['b', x + side * 0.014, 1.66, z + h * 0.06, 0.012, 0.13, 0.10, '#e8ecea'], ['b', x, 1.13, z, 0.037, 0.035, w, '#9aa09e']);
         } else {
             const o = G.pos.length / 3; G.pos.push(x, y0, z - w / 2, x, y0, z + w / 2, x, y1, z + w / 2, x, y1, z - w / 2); for (let i = 0; i < 4; i++) G.nor.push(side, 0, 0);
             G.idx.push(...(side > 0 ? [o, o + 2, o + 1, o, o + 3, o + 2] : [o, o + 1, o + 2, o, o + 2, o + 3]));
@@ -238,7 +123,7 @@ function mats() {
     inside.onBeforeCompile = (s) => { s.uniforms.uInside = _t.inside; s.fragmentShader = 'uniform float uInside;\n' + s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.95, 0.86) * uInside;'); };
     inside.customProgramCacheKey = () => 'citadis-inside';
     const M = _t.mats = {
-        inside, detail: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.3 }), glass: glassMaterial(false), leafGlass: glassMaterial(true), glow: new THREE.MeshBasicMaterial({ color: '#fff3dc' }),
+        inside, detail: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.3 }), leafGlass: new THREE.MeshStandardMaterial({ color: '#05100d', roughness: 0.04, metalness: 0.1, transparent: true, depthWrite: false, opacity: 0.86, envMapIntensity: 1.2 }), glow: new THREE.MeshBasicMaterial({ color: '#fff3dc' }),
         logo: [401, 403, 405, 408, 411, 414, 417, 420].map((n) => new THREE.MeshStandardMaterial({ map: logoTexture(String(n)), transparent: true, roughness: 0.3, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false }))
     };
     M.leafGlass.side = THREE.DoubleSide;
@@ -251,17 +136,19 @@ const DEST = { T1: ['BEAUBEAT', 'STEREONOX'], T2: ['GARE DU SYNTH', 'TOUR 44'], 
 let _count = 0;
 
 export function buildTram(root, line, accentHex) {
-    const M = mats(), accent = new THREE.Color(accentHex), near = shellMaterial(accent, true), far = shellMaterial(accent, false), dest = DEST[line] || DEST.T1, id = _count++;
+    const M = mats(), accent = '#' + new THREE.Color(accentHex).getHexString(), dest = DEST[line] || DEST.T1, id = _count++;
     const cars = [], leaves = [], all = [], close = [], shells = [], riders = [];
     ORDER.forEach((kind, i) => {
         const L = LEN[kind], g = new THREE.Group(), inner = new THREE.Group(); g.name = `Tram_${line}_${i}`; g.add(inner); root.add(g); all.push(g);
         if (kind === 3) inner.rotation.y = Math.PI;
         const add = (geo, mat, o = {}) => { const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; Object.assign(m, o); inner.add(m); return m; };
         const near_ = (...a) => { const m = add(...a); close.push(m); return m; };
-        const geo = cached(`shell${kind}`, () => shellGeometry(kind)), body = add(geo, far, { castShadow: true }); shells.push(body);
+        for (const part of bodyParts(kind, L, i === 1 || i === 5, accent)) {
+            const body = add(part.geo, part.far, { castShadow: true }); body.userData.near = part.near; body.userData.far = part.far; shells.push(body);
+            near_(part.geo, part.inner); near_(part.geo, part.glass, { renderOrder: 3 });
+        }
         add(cached(`det${kind}`, () => detailGeometry(kind)), M.detail);
         near_(cached(`int${kind}`, () => interiorGeometry(kind)), M.inside); near_(cached(`glow${kind}`, () => glowGeometry(kind)), M.glow);
-        near_(geo, M.glass, { renderOrder: 3 });
         const right = kind === 3 ? 1 : -1; // flanc côté quai dans le repère de la caisse
         if (doorsOf(kind).length) for (const side of [-1, 1]) for (const h of [-1, 1]) {
             const k = `${kind}${side}${h}`, f = near_(cached(`lf${k}`, () => leafGeometry(kind, side, h, false)), M.detail), q = near_(cached(`lg${k}`, () => leafGeometry(kind, side, h, true)), M.leafGlass, { renderOrder: 4 });
@@ -269,7 +156,7 @@ export function buildTram(root, line, accentHex) {
         }
         if (i === 3) add(cached('panto', pantoGeometry), M.detail);
         if (kind >= 2) {
-            for (const s of [-1, 1]) { const p = add(cached('logo', () => new THREE.PlaneGeometry(0.80, 1.0)), M.logo[id % M.logo.length], { renderOrder: 2 }); p.position.set(s * (HALF + 0.004), 0.93, L / 2 - 1.30); p.rotation.y = s * Math.PI / 2; }
+            for (const s of [-1, 1]) { const p = add(cached('logo', () => new THREE.PlaneGeometry(1.12, 1.40)), M.logo[id % M.logo.length], { renderOrder: 2 }); p.position.set(s * (HALF + 0.006), 0.95, L / 2 - 1.70); p.rotation.y = s * Math.PI / 2; }
             const sg = near_(cached('sign', () => new THREE.PlaneGeometry(1.35, 0.225)), new THREE.MeshBasicMaterial({ map: signTexture(line, dest[kind === 2 ? 0 : 1]) }));
             sg.material.color.setScalar(1.7); sg.position.set(0, 2.72, L / 2 - rake(2.72) - 0.17); sg.rotation.x = -0.28;
         }
@@ -280,7 +167,7 @@ export function buildTram(root, line, accentHex) {
         cars.push({ g, len: L, kind });
     });
     const bellows = [0, 1, 2, 3, 4, 5].map(() => { const b = new THREE.Mesh(cached('bel', bellowsGeometry), M.detail); b.castShadow = true; root.add(b); all.push(b); return b; });
-    return { cars, bellows, leaves, parts: all, carMid: cars[3].g, close, shells, near, far, riders, detailed: null, v: 0, open: 0, dwell: 0, bell: 0 };
+    return { cars, bellows, leaves, parts: all, carMid: cars[3].g, close, shells, riders, detailed: null, v: 0, open: 0, dwell: 0, bell: 0 };
 }
 
 const _w = new THREE.Vector3(), _pos = new THREE.Vector3(), _rot = new THREE.Quaternion(), _one = new THREE.Vector3(1, 1, 1), _loc = new THREE.Matrix4(), _y = new THREE.Vector3(0, 1, 0);
@@ -311,7 +198,7 @@ export function updateTramDetail(trams, cam) {
         const seen = d < 520; if (seen !== t.seen) { t.seen = seen; t.parts.forEach((o) => { o.visible = seen; }); }
         if (!seen) { continue; }
         const on = d < DETAIL_R + (t.detailed ? 8 : 0);
-        if (on !== t.detailed) { t.detailed = on; t.close.forEach((m) => { m.visible = on; }); t.shells.forEach((m) => { m.material = on ? t.near : t.far; m.castShadow = on; }); t.bellows.forEach((b) => { b.castShadow = on; }); }
+        if (on !== t.detailed) { t.detailed = on; t.close.forEach((m) => { m.visible = on; }); t.shells.forEach((m) => { m.material = on ? m.userData.near : m.userData.far; m.castShadow = on; }); t.bellows.forEach((b) => { b.castShadow = on; }); }
         if (d < best) { best = d; slow = t.braking ? 1 : 0; }
         if (d < RIDER_R) {
             t.cars.forEach((c) => c.g.updateMatrixWorld(true));
@@ -322,6 +209,7 @@ export function updateTramDetail(trams, cam) {
         }
     }
     _t.brake.value += (slow - _t.brake.value) * 0.15;
+    setBodyLight(_t.night.value, _t.brake.value);
     setRiders(list);
 }
 
@@ -388,7 +276,7 @@ export function tickTram(tr, dt, rail, player) {
 
 export function setTramLight(hour) {
     const w = getDayWeights(hour); _t.night.value = Math.min(1, w.night + w.golden * 0.6);
-    if (_t.mats) _t.mats.leafGlass.opacity = 0.955 - 0.255 * _t.night.value;
+    if (_t.mats) _t.mats.leafGlass.opacity = 0.88 - 0.30 * _t.night.value;
     _t.inside.value = 0.16 + _t.night.value * 0.55;
     if (_t.mats) _t.mats.glow.color.set('#fff3dc').multiplyScalar(1.1 + _t.night.value * 1.6);
 }

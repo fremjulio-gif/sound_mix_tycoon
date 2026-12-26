@@ -1354,32 +1354,42 @@ function buildOsmPropsInstances(root) {
             stayInst.setMatrixAt(i, dummy.matrix);
             dummy.rotation.set(0, 0, 0);
         });
-        [mastInst, armInst, stayInst].forEach(inst => {
+        const insulMat = new THREE.MeshStandardMaterial({ color: '#c7c3b8', roughness: 0.4, metalness: 0.05 });
+        setupMaterialForCsm(insulMat);
+        const insulInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.07, 0.26, 10).rotateZ(Math.PI / 2), insulMat, tramCatenary.length * 2);
+        tramCatenary.forEach(([cx, cz, yaw, isDbl], i) => {
+            const gy = sampleNantesMnt(cx, cz) + 0.08, ix = -Math.cos(yaw), iz = Math.sin(yaw), len = isDbl ? 1.45 : 0.72;
+            [[0.22, 5.25], [len * 3.8 - 0.3, 5.25]].forEach(([d, y], k) => { dummy.scale.set(1, 1, 1); dummy.rotation.set(0, yaw, 0); dummy.position.set(cx + ix * d, gy + y, cz + iz * d); dummy.updateMatrix(); insulInst.setMatrixAt(i * 2 + k, dummy.matrix); });
+        });
+        [insulInst, mastInst, armInst, stayInst].forEach(inst => {
             inst.instanceMatrix.needsUpdate = true;
             root.add(inst);
         });
     }
     if (Array.isArray(_manifest.tramRoutes) && _manifest.tramRoutes.length > 0) {
-        const wirePos = [];
+        // Caténaire : fil de contact en zigzag à 5,15 m, câble porteur en guirlande au-dessus et pendules entre les deux
+        const wirePos = [], seg = (a, b) => wirePos.push(a[0], a[1], a[2], b[0], b[1], b[2]);
         for (const line of _manifest.tramRoutes) {
             if (!line || line.length < 2) continue;
-            for (let i = 0; i < line.length - 1; i++) {
-                const a = line[i], b = line[i + 1];
-                const dx = b[0] - a[0], dz = b[1] - a[1];
-                const len = Math.hypot(dx, dz);
-                if (len < 0.5 || len > 45) continue;
-                const nx = -dz / len, nz = dx / len;
-                const yA = getCityGroundHeight(a[0], a[1]) + 5.15;
-                const yB = getCityGroundHeight(b[0], b[1]) + 5.15;
-                [-1.65, 1.65].forEach(lat => {
-                    wirePos.push(a[0] + nx * lat, yA, a[1] + nz * lat, b[0] + nx * lat, yB, b[1] + nz * lat);
-                });
+            const acc = [0]; for (let i = 1; i < line.length; i++) acc.push(acc[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
+            const L = acc[acc.length - 1], SPAN = 30, STEP = 6;
+            const at = (d) => { let i = 1; while (i < acc.length - 1 && acc[i] < d) i++; const a = line[i - 1], b = line[i], l = acc[i] - acc[i - 1] || 1, t = (d - acc[i - 1]) / l; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, (b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
+            for (const lat of [-1.65, 1.65]) {
+                let prev = null;
+                for (let k = 0, d = 0; d <= L + 0.01; k++, d += STEP) {
+                    const [x, z, dx, dz] = at(Math.min(L, d)), u = (d % SPAN) / SPAN, zig = 0.18 * ((Math.floor(d / SPAN) % 2 ? 1 - u : u) * 2 - 1);
+                    const px = x - dz * (lat + zig), pz = z + dx * (lat + zig), y = getCityGroundHeight(x, z);
+                    const contact = [px, y + 5.15, pz], messenger = [px, y + 5.32 + 0.68 * Math.pow(Math.abs(u * 2 - 1), 2), pz];
+                    if (prev) { seg(prev[0], contact); seg(prev[1], messenger); }
+                    seg(contact, messenger);
+                    prev = [contact, messenger];
+                }
             }
         }
         if (wirePos.length > 0) {
             const wireGeo = new THREE.BufferGeometry();
             wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wirePos, 3));
-            _catenaryWireMat = new THREE.LineBasicMaterial({ color: '#303846', transparent: true, opacity: 0.48 });
+            _catenaryWireMat = new THREE.LineBasicMaterial({ color: '#1f252c', transparent: true, opacity: 0.72 });
             const wireLines = new THREE.LineSegments(wireGeo, _catenaryWireMat);
             root.add(wireLines);
         }
@@ -2285,8 +2295,8 @@ export function updateCityEnvironment(tSec, playerPos) {
         _morrisPosterMat.emissiveIntensity = isNight ? 0.85 : (isGolden ? 0.45 : 0.08);
     }
     if (_catenaryWireMat) {
-        _catenaryWireMat.color.set(isNight ? '#0c111a' : '#303846');
-        _catenaryWireMat.opacity = isNight ? 0.22 : 0.48;
+        _catenaryWireMat.color.set(isNight ? '#0c111a' : '#1f252c');
+        _catenaryWireMat.opacity = isNight ? 0.35 : 0.72;
     }
 
     // Botanical Wind Sway & Traffic Light Phases

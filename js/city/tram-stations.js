@@ -4,7 +4,7 @@ import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
 
 /**
  * Stations du tram : quais qui épousent la courbe de la voie, rampes d'accès, bande podotactile,
- * abris en acier noir et verre, totems d'information et distributeurs.
+ * abris nantais à toit pointu en verre et ossature anthracite, panneaux de nom, totems et distributeurs.
  */
 const NAMES = [[-502, -1294, 'BOUCLE NORD'], [-384, -1079, 'LES PLATINES'], [-280, -830, 'SOL MAJEUR'], [-160, -648, 'BREAKBEAT'], [0, -470, 'TOUR 44'], [108, -251, 'HÔTEL DU MIX'], [200, -72, 'PLACE DU MIX'], [312, 106, 'ÎLE FADE-OUT'],
     [415, 262, 'PONT DU BASS'], [549, 466, 'L\'ÎLE DU SON'], [655, 726, 'WAH-WAH'], [745, 936, 'GRAND TEMPO'], [855, 1234, 'TERMINUS SUD'], [60, -461, 'COURS DES 50-BPM'], [64, -698, 'LE SAMPLER'], [219, -854, 'MOTIF ROUGE'], [362, -1260, 'SAINT-LOOP'], [1193, -517, 'GARE DU SYNTH']];
@@ -42,19 +42,30 @@ export function buildTramStations(root, manifest, ground) {
     };
     M.glass.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <premultiplied_alpha_fragment>', ''); };
     [M.deck, M.edge, M.steel].forEach(setupMaterialForCsm);
-    const shelter = boxes([
-        ...[-4.2, -1.4, 1.4, 4.2].flatMap((x) => [[x, 1.42, -0.78, 0.09, 2.84, 0.09, '#111415']]), [0, 2.86, -0.12, 9.2, 0.09, 1.9, '#14181a'], [0, 2.80, -0.12, 9.0, 0.03, 1.7, '#e4e7e5'], [0, 0.22, -0.80, 8.5, 0.05, 0.05, '#111415'], [0, 2.42, -0.80, 8.5, 0.05, 0.05, '#111415'],
-        ...[-1.9, -1.72, -1.54].map((z, i) => [-2.8, 0.47, -0.50 + i * 0.14, 2.3, 0.04, 0.12, '#8a5c34']), [-2.8, 0.80, -0.68, 2.3, 0.14, 0.04, '#8a5c34', -0.12], [-3.7, 0.23, -0.40, 0.06, 0.46, 0.40, '#111415'], [-1.9, 0.23, -0.40, 0.06, 0.46, 0.40, '#111415'],
-        ...[0, 1, 2].map((i) => [2.8, 0.47, -0.50 + i * 0.14, 2.3, 0.04, 0.12, '#8a5c34']), [2.8, 0.80, -0.68, 2.3, 0.14, 0.04, '#8a5c34', -0.12], [1.9, 0.23, -0.40, 0.06, 0.46, 0.40, '#111415'], [3.7, 0.23, -0.40, 0.06, 0.46, 0.40, '#111415'],
+    // Abris à la nantaise : trois petites « maisons » vitrées, faîtage le long du quai, ossature anthracite
+    const FRAME = '#2b3033', WOOD = '#8a5c34', HOUSES = [-4.7, -0.9, 2.9], W = 2.9, D = 1.5, EAVE = 2.38, RIDGE = 3.02, ZB = -0.95, ZF = ZB + D, ZM = ZB + D / 2;
+    const pitch = Math.atan2(RIDGE - EAVE, D / 2), slope = Math.hypot(RIDGE - EAVE, D / 2), list = [];
+    for (const cx of HOUSES) {
+        for (const x of [cx - W / 2, cx + W / 2]) { for (const z of [ZB, ZF]) list.push([x, EAVE / 2, z, 0.075, EAVE, 0.075, FRAME]); list.push([x, EAVE, ZM, 0.075, 0.075, D, FRAME]); for (const e of [-1, 1]) list.push([x, (EAVE + RIDGE) / 2, ZM + e * D / 4, 0.065, 0.065, slope, FRAME, e * pitch]); list.push([x, (EAVE + RIDGE) / 2, ZM, 0.05, RIDGE - EAVE, 0.05, FRAME]); }
+        for (const [y, z] of [[EAVE, ZB], [EAVE, ZF], [RIDGE, ZM], [0.18, ZB], [1.08, ZB]]) list.push([cx, y, z, W, 0.06, 0.06, FRAME]);
+        list.push([cx, 0.47, ZB + 0.26, 2.0, 0.05, 0.36, WOOD], [cx, 0.82, ZB + 0.09, 2.0, 0.16, 0.04, WOOD, -0.1]); for (const x of [-0.85, 0.85]) list.push([cx + x, 0.23, ZB + 0.26, 0.06, 0.46, 0.3, FRAME]);
+    }
+    list.push(
         // distributeur, valideur, corbeille, barrière arrière
-        [6.4, 0.95, -0.55, 0.62, 1.9, 0.46, '#0f4a38'], [6.4, 1.38, -0.31, 0.44, 0.34, 0.03, '#0a1a22'], [6.4, 0.95, -0.31, 0.44, 0.20, 0.03, '#c9cdca'], [-6.2, 0.48, -0.55, 0.42, 0.96, 0.42, '#1a1e20'],
-        ...[-16, -13, -10, 9.5, 12.5, 15.5].flatMap((x) => [[x - 1.2, 0.52, -1.16, 0.05, 1.04, 0.05, '#111415'], [x + 1.2, 0.52, -1.16, 0.05, 1.04, 0.05, '#111415'], [x, 1.02, -1.16, 2.45, 0.05, 0.05, '#111415'], [x, 0.55, -1.16, 2.45, 0.03, 0.03, '#111415']])
-    ]);
+        [6.4, 0.95, -0.55, 0.62, 1.9, 0.46, '#0f4a38'], [6.4, 1.38, -0.31, 0.44, 0.34, 0.03, '#0a1a22'], [6.4, 0.95, -0.31, 0.44, 0.20, 0.03, '#c9cdca'], [-7.0, 0.48, -0.55, 0.42, 0.96, 0.42, '#1a1e20'],
+        // poteaux des panneaux de nom
+        ...[-9.6, 9.0].flatMap((x) => [[x - 0.85, 1.5, -0.55, 0.08, 3.0, 0.08, FRAME], [x + 0.85, 1.5, -0.55, 0.08, 3.0, 0.08, FRAME]]),
+        ...[-18, -15, -12, 11.5, 14.5, 17.5].flatMap((x) => [[x - 1.2, 0.52, -1.16, 0.05, 1.04, 0.05, '#111415'], [x + 1.2, 0.52, -1.16, 0.05, 1.04, 0.05, '#111415'], [x, 1.02, -1.16, 2.45, 0.05, 0.05, '#111415'], [x, 0.55, -1.16, 2.45, 0.03, 0.03, '#111415']]));
+    const shelter = boxes(list);
     const panes = new THREE.BufferGeometry(); { const p = [], n = [], ix = []; const q = (a, b, c, d, nn) => { const o = p.length / 3; p.push(...a, ...b, ...c, ...d); for (let i = 0; i < 4; i++) n.push(...nn); ix.push(o, o + 1, o + 2, o, o + 2, o + 3); };
-        for (const x of [-2.8, 0, 2.8]) q([x - 1.34, 0.25, -0.80], [x + 1.34, 0.25, -0.80], [x + 1.34, 2.4, -0.80], [x - 1.34, 2.4, -0.80], [0, 0, 1]);
-        for (const x of [-4.25, 4.25]) q([x, 0.25, -0.75], [x, 0.25, 0.35], [x, 2.4, 0.35], [x, 2.4, -0.75], [Math.sign(x), 0, 0]);
+        for (const cx of HOUSES) {
+            const a = cx - W / 2 + 0.05, b = cx + W / 2 - 0.05, ny = Math.cos(pitch), nz = Math.sin(pitch);
+            q([a, 0.21, ZB], [b, 0.21, ZB], [b, EAVE - 0.04, ZB], [a, EAVE - 0.04, ZB], [0, 0, 1]);
+            q([a, EAVE, ZF], [b, EAVE, ZF], [b, RIDGE, ZM], [a, RIDGE, ZM], [0, ny, nz]); q([b, EAVE, ZB], [a, EAVE, ZB], [a, RIDGE, ZM], [b, RIDGE, ZM], [0, ny, -nz]);
+            for (const x of [cx - W / 2, cx + W / 2]) { q([x, EAVE, ZB], [x, EAVE, ZF], [x, RIDGE - 0.02, ZM], [x, RIDGE - 0.02, ZM], [Math.sign(x - cx), 0, 0]); q([x, 0.21, ZB], [x, 0.21, ZB + 0.55], [x, EAVE - 0.04, ZB + 0.55], [x, EAVE - 0.04, ZB], [Math.sign(x - cx), 0, 0]); }
+        }
         panes.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); panes.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); panes.setIndex(ix); }
-    const ledGeo = new THREE.BoxGeometry(8.4, 0.02, 0.07), totemGeo = boxes([[0, 1.55, 0, 0.62, 3.1, 0.16, '#101415']]), fasciaGeo = new THREE.PlaneGeometry(9.2, 0.34), faceGeo = new THREE.PlaneGeometry(0.54, 2.9);
+    const ledGeo = boxes(HOUSES.map((x) => [x, EAVE - 0.05, ZF - 0.02, W - 0.2, 0.025, 0.05, '#ffffff'])), totemGeo = boxes([[0, 1.55, 0, 0.62, 3.1, 0.16, '#101415']]), fasciaGeo = new THREE.PlaneGeometry(1.9, 0.72), faceGeo = new THREE.PlaneGeometry(0.54, 2.9);
 
     for (const [sx, sz] of stops) {
         let best = null;
@@ -86,12 +97,12 @@ export function buildTramStations(root, manifest, ground) {
         const q = S.at(s0), nx = -q.dz * side, nz = q.dx * side, fx = q.x + nx * (OUT - 1.25), fz = q.z + nz * (OUT - 1.25), fr = new THREE.Group(); fr.position.set(fx, ground(fx, fz) + TOP, fz); fr.rotation.y = Math.atan2(-nx, -nz); st.add(fr);
         const name = NAMES.reduce((a, b) => Math.hypot(b[0] - sx, b[1] - sz) < Math.hypot(a[0] - sx, a[1] - sz) ? b : a)[2], hex = best.ln.color || '#10b981', code = best.ln.line, dest = (TERM[code] || TERM.T1)[side > 0 ? 0 : 1];
         const add = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.receiveShadow = true; fr.add(o); return o; };
-        add(shelter, M.steel).castShadow = true; add(panes, M.glass).renderOrder = 2; add(ledGeo, M.led, 0, 2.775, -0.1);
-        const fascia = new THREE.MeshBasicMaterial({ map: canvasTex(1840, 68, (g, W, H) => { g.fillStyle = '#0e1214'; g.fillRect(0, 0, W, H); g.fillStyle = hex; g.fillRect(0, 0, 150, H); g.fillStyle = '#fff'; g.font = '800 46px Outfit, Futura, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillText(code, 75, 36); g.textAlign = 'left'; g.font = '600 42px Outfit, Futura, sans-serif'; g.fillText(name, 186, 36); g.textAlign = 'right'; g.fillStyle = '#9fb3ab'; g.font = '500 32px Outfit, Futura, sans-serif'; g.fillText(`vers ${dest}`, W - 30, 36); }) });
+        add(shelter, M.steel).castShadow = true; add(panes, M.glass).renderOrder = 2; add(ledGeo, M.led);
+        const fascia = new THREE.MeshBasicMaterial({ map: canvasTex(760, 288, (g, W, H) => { g.fillStyle = '#123f4a'; g.fillRect(0, 0, W, H); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '700 78px Outfit, Futura, sans-serif'; g.fillText(name, W / 2, 80, W - 40); g.fillStyle = '#f2f4f3'; g.fillRect(14, 160, W - 28, 114); g.fillStyle = hex; g.fillRect(32, 176, 82, 82); g.fillStyle = '#fff'; g.font = '800 56px Outfit, Futura, sans-serif'; g.fillText(code.replace('T', ''), 73, 220); g.fillStyle = '#16262b'; g.textAlign = 'left'; g.font = '600 46px Outfit, Futura, sans-serif'; g.fillText(`${dest}`, 138, 220, W - 170); }) });
         const totem = new THREE.MeshBasicMaterial({ map: canvasTex(216, 1160, (g, W, H) => { g.fillStyle = '#0e1214'; g.fillRect(0, 0, W, H); g.fillStyle = hex; g.beginPath(); g.roundRect(28, 30, 160, 160, 26); g.fill(); g.fillStyle = '#fff'; g.font = '800 92px Outfit, Futura, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(code, 108, 114);
             g.font = '600 26px Outfit, Futura, sans-serif'; name.split(' ').forEach((w, i) => g.fillText(w, 108, 236 + i * 30, 190)); g.fillStyle = '#050505'; g.fillRect(18, 360, 180, 210); g.fillStyle = '#ffb02e'; g.font = '700 24px ui-monospace, Menlo, monospace'; g.fillText(dest, 108, 396, 168); g.fillText('2 min', 108, 440); g.fillText('9 min', 108, 484); g.fillStyle = '#dfe6e2'; g.fillRect(18, 600, 180, 470); g.strokeStyle = hex; g.lineWidth = 7; g.beginPath(); g.moveTo(56, 630); g.lineTo(56, 1040); g.stroke(); for (let i = 0; i < 9; i++) { g.fillStyle = '#fff'; g.beginPath(); g.arc(56, 640 + i * 48, 9, 0, 7); g.fill(); g.lineWidth = 4; g.stroke(); g.fillStyle = '#56615c'; g.fillRect(78, 634 + i * 48, 60 + (i * 37) % 50, 10); } }) });
         _s.screens.push(fascia, totem);
-        add(fasciaGeo, fascia, 0, 2.74, 0.835).scale.y = 1; const tt = add(totemGeo, M.steel, -7.6, 0, 0.1); tt.castShadow = true; add(faceGeo, totem, -7.6, 1.58, 0.186); const back = add(faceGeo, totem, -7.6, 1.58, 0.014); back.rotation.y = Math.PI;
+        for (const x of [-9.6, 9.0]) { add(fasciaGeo, fascia, x, 3.05, -0.50); add(fasciaGeo, fascia, x, 3.05, -0.60).rotation.y = Math.PI; } const tt = add(totemGeo, M.steel, -7.6, 0, 0.1); tt.castShadow = true; add(faceGeo, totem, -7.6, 1.58, 0.186); const back = add(faceGeo, totem, -7.6, 1.58, 0.014); back.rotation.y = Math.PI;
         for (let i = 0; i < 9; i++) { const s = s0 + (i - 4) * 3.4 + 0.7, a = S.at(s), d = IN + 0.95 + ((i * 37) % 10) * 0.1, ax = -a.dz * side, az = a.dx * side; _s.spots.push([a.x + ax * d, a.z + az * d, Math.atan2(-ax, -az) + ((i * 53) % 10 - 5) * 0.12, TOP]); }
         st.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; });
         st.userData.dynamic = true; st.visible = false; root.add(st); _s.list.push({ x: q.x, z: q.z, st, cast: st.children.concat(fr.children).filter((o) => o.castShadow) });

@@ -10,7 +10,7 @@ import { loadRoadFurniture, updateRoadFurniture } from './road-furniture.js';
  * puis marquages, rues pavées, pistes cyclables et plateforme du tram. Les carreaux remplacent ceux du terrain.
  */
 const CELL = 200, STEP = 5, DROP = 0.13, HALF = 1400, TILE = 12.5, NT = 224;
-const KINDS = ['walk', 'road', 'old', 'cobble', 'cycle', 'bed', 'lawn', 'curb', 'paint', 'groove', 'rail'];
+const KINDS = ['walk', 'road', 'old', 'cobble', 'cycle', 'bed', 'lawn', 'curb', 'slab', 'paint', 'groove', 'rail'];
 const _s = { cells: [], mats: null, ready: false, raw: null, at: null, mask: { value: null }, maskOn: { value: 0 } };
 
 export const areStreetsReady = () => _s.ready;
@@ -49,6 +49,7 @@ function materials(walkMat) {
         groove: mk({ color: '#26231f', roughness: 0.9, ...off(-5) }),
         rail: new THREE.MeshStandardMaterial({ color: '#9da0a4', roughness: 0.26, metalness: 0.92, ...off(-6) })
     };
+    m.slab = m.curb;
     applyScan(m.road, 'bitume', { normal: 1.1, tint: '#8b8e92' }); applyScan(m.old, 'paves', { normal: 1.0, tint: '#8e929b' });
     KINDS.forEach((k) => k !== 'walk' && setupMaterialForCsm(m[k]));
     return m;
@@ -158,6 +159,7 @@ function buildTracks(routes, deck, cellAt) {
                 c.curb.row([P(-3.37, 0.012, s, 0.2), P(-3.15, 0.012, s, 0.8), P(3.15, 0.012, s, 0.2), P(3.37, 0.012, s, 0.8)], k > 0);
                 const r = [], g = []; for (const o of [-2.37, -0.93, 0.93, 2.37]) { r.push(P(o - 0.035, 0.026, 0, s), P(o + 0.035, 0.026, 1, s)); g.push(P(o - (soft ? 0.15 : 0.09), 0.021, 0, s), P(o + (soft ? 0.15 : 0.09), 0.021, 1, s)); }
                 c.rail.row(r, k > 0); c.groove.row(g, k > 0);
+                if (!soft) { const slab = []; for (const o of [-2.37, -0.93, 0.93, 2.37]) slab.push(P(o - 0.24, 0.016, 0.2, s), P(o - 0.10, 0.016, 0.8, s), P(o + 0.10, 0.016, 0.2, s), P(o + 0.24, 0.016, 0.8, s)); c.slab.row(slab, k > 0); } // longrines béton de part et d'autre des rails
             });
         }
     }

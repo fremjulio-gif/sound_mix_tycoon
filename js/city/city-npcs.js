@@ -416,6 +416,7 @@ function buildTanTramways(root, tramLinesOrRoutes, tramStops = []) {
         v: +t.v.toFixed(2),
         open: +t.open.toFixed(2),
         stops: t.stopDists.length,
+        dwell: +t.dwell.toFixed(1),
         x: +t.carMid.position.x.toFixed(1),
         z: +t.carMid.position.z.toFixed(1)
     }));
