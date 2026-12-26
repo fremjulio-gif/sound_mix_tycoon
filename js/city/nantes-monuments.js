@@ -34,6 +34,7 @@ const _monumentUplightSpots = [];
 let _elephantGroup = null;
 let _nearestMonumentLight = null;
 let _tourBretagneGlassMat = null;
+let _tourPodiumMat = null;
 let _stoneTexCache = null;
 
 function getMonumentStonePair(baseHex, lineHex, repX = 4, repY = 4) {
@@ -123,6 +124,50 @@ function getTourBretagnePair() {
         if ('colorSpace' in t && THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
         return t;
     };
+    return { map: mk(c), emissiveMap: mk(e) };
+}
+
+/** Socle de la Tour 44 : hall vitré double hauteur, piliers de pierre, bureaux éclairés. */
+function getTourPodiumPair() {
+    const W = 2048, H = 1024;
+    const mkC = () => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; return cv; };
+    const c = mkC(), e = mkC(), ctx = c.getContext('2d'), eCtx = e.getContext('2d');
+    const rnd = (n) => Math.abs(Math.sin(n * 12.9898) * 43758.5453) % 1;
+    ctx.fillStyle = '#8d8a84'; ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 9000; i++) { ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)'; ctx.fillRect(rnd(i) * W, rnd(i + 0.5) * H, 3, 2); }
+    eCtx.fillStyle = '#000'; eCtx.fillRect(0, 0, W, H);
+    const bays = 10, bW = W / bays;
+    // Le bas du bloc (y > 0.89 H) est enterré ; le hall occupe 0.52 -> 0.89
+    const hallTop = H * 0.52, hallBot = H * 0.89;
+    for (let b = 0; b < bays; b++) {
+        const x = b * bW + 16, w = bW - 32;
+        for (let f = 0; f < 3; f++) {
+            const y = 44 + f * 158, h = 118, lit = rnd(b * 7 + f * 31) > 0.42;
+            ctx.fillStyle = '#2b3038'; ctx.fillRect(x - 6, y - 6, w + 12, h + 12);
+            const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#31475e'); g.addColorStop(1, '#152130');
+            ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+            if (lit) {
+                const eg = eCtx.createLinearGradient(0, y, 0, y + h); const cool = rnd(b + f * 3) > 0.7;
+                eg.addColorStop(0, cool ? '#cfe4ff' : '#ffdf9e'); eg.addColorStop(1, cool ? '#4e6684' : '#8a5a22');
+                eCtx.fillStyle = eg; eCtx.fillRect(x, y, w, h);
+                eCtx.fillStyle = 'rgba(0,0,0,0.55)'; eCtx.fillRect(x + w * rnd(b + f) * 0.7, y + h * 0.45, w * 0.22, h * 0.55);
+            }
+            ctx.fillStyle = '#1b1f26'; ctx.fillRect(x + w / 3, y, 5, h); ctx.fillRect(x + (w * 2) / 3, y, 5, h);
+            eCtx.fillStyle = '#000'; eCtx.fillRect(x + w / 3, y, 5, h); eCtx.fillRect(x + (w * 2) / 3, y, 5, h);
+            ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(x - 6, y + h + 8, w + 12, 6);
+        }
+        const g = ctx.createLinearGradient(0, hallTop, 0, hallBot); g.addColorStop(0, '#3d4f60'); g.addColorStop(1, '#121a24');
+        ctx.fillStyle = g; ctx.fillRect(x, hallTop, w, hallBot - hallTop);
+        const eg = eCtx.createLinearGradient(0, hallTop, 0, hallBot);
+        eg.addColorStop(0, '#fff0c8'); eg.addColorStop(0.18, '#e0a34e'); eg.addColorStop(1, '#5c3512');
+        eCtx.fillStyle = eg; eCtx.fillRect(x, hallTop, w, hallBot - hallTop);
+        eCtx.fillStyle = 'rgba(12,7,3,0.72)';
+        for (let k = 0; k < 2; k++) { const px = x + w * (0.15 + 0.6 * rnd(b * 5 + k)), ph = 92; eCtx.fillRect(px, hallBot - ph, 26, ph); eCtx.beginPath(); eCtx.arc(px + 13, hallBot - ph - 14, 13, 0, 7); eCtx.fill(); }
+        [ctx, eCtx].forEach(k => { k.fillStyle = k === ctx ? '#14181f' : '#000'; k.fillRect(x + w / 2 - 3, hallTop, 6, hallBot - hallTop); k.fillRect(x, hallTop + 96, w, 6); });
+    }
+    ctx.fillStyle = '#c0a468'; ctx.fillRect(0, hallTop - 26, W, 10);
+    eCtx.fillStyle = '#d99a3a'; eCtx.fillRect(0, hallTop - 24, W, 6);
+    const mk = (cv) => { const t = new THREE.CanvasTexture(cv); t.anisotropy = 8; if ('colorSpace' in t && THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; return t; };
     return { map: mk(c), emissiveMap: mk(e) };
 }
 
@@ -362,8 +407,29 @@ function buildTourBretagne(root, getTerrainY) {
     });
     const goldAccent = new THREE.MeshBasicMaterial({ color: '#fbbf24' });
 
-    const podium = new THREE.Mesh(new THREE.BoxGeometry(34, 18, 28), concrete);
+    const podTex = getTourPodiumPair();
+    _tourPodiumMat = new THREE.MeshStandardMaterial({ map: podTex.map, emissiveMap: podTex.emissiveMap, emissive: '#ffffff', emissiveIntensity: 0.2, roughness: 0.42, metalness: 0.18 });
+    setupMaterialForCsm(_tourPodiumMat);
+    const podium = new THREE.Mesh(new THREE.BoxGeometry(34, 18, 28), [_tourPodiumMat, _tourPodiumMat, concrete, concrete, _tourPodiumMat, _tourPodiumMat]);
     podium.position.y = 7;
+    podium.castShadow = podium.receiveShadow = true;
+    // Marquises d'entrée + liserés lumineux + corniche haute, sur les quatre façades
+    const steel = new THREE.MeshStandardMaterial({ color: '#20252e', roughness: 0.35, metalness: 0.8 });
+    const ledWarm = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffd28a').multiplyScalar(2.2) });
+    [[0, 1, 34, 28], [Math.PI, 1, 34, 28], [Math.PI / 2, 1, 28, 34], [-Math.PI / 2, 1, 28, 34]].forEach(([ry, , faceW, depth]) => {
+        const f = new THREE.Group(); f.rotation.y = ry;
+        const z = depth / 2;
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.28, 3.4), steel); canopy.position.set(0, 4.5, z + 1.7);
+        const led = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.07, 0.07), ledWarm); led.position.set(0, 4.34, z + 3.38);
+        const cornice = new THREE.Mesh(new THREE.BoxGeometry(faceW + 1.0, 0.55, 0.9), concrete); cornice.position.set(0, 15.9, z + 0.2);
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(faceW + 0.5, 0.9, 0.35), steel); plinth.position.set(0, 0.2, z + 0.12);
+        f.add(canopy, led, cornice, plinth);
+        for (let i = 0; i <= 5; i++) {
+            const pil = new THREE.Mesh(new THREE.BoxGeometry(0.75, 16.5, 0.6), concrete);
+            pil.position.set(-faceW / 2 + (faceW / 5) * i, 7.6, z + 0.2); f.add(pil);
+        }
+        g.add(f);
+    });
     const shaft = new THREE.Mesh(new THREE.BoxGeometry(20, 112, 16), _tourBretagneGlassMat);
     shaft.position.y = 58;
     [-6.5, 0, 6.5].forEach(rx => {
@@ -791,6 +857,7 @@ function buildNefsMachines(root, getTerrainY) {
     howdahRoof.position.y = 11.75;
     el.add(torso, saddle, head, trunkUpper, trunkTip, howdah, hRailF, hRailB, howdahRoof);
     _elephantGroup = el;
+    el.userData.dynamic = true;
     g.add(el);
 
     registerMonumentGroup(g, root);
@@ -1140,6 +1207,7 @@ export function tickNantesMonuments(tSec, playerPos = null, isNight = false, isG
     if (_tourBretagneGlassMat) {
         _tourBretagneGlassMat.emissiveIntensity = isNight ? 1.15 : (isGolden ? 0.45 : 0.04);
     }
+    if (_tourPodiumMat) _tourPodiumMat.emissiveIntensity = isNight ? 1.25 : (isGolden ? 0.85 : 0.16);
     if (_nearestMonumentLight && _monumentUplightSpots.length > 0 && playerPos) {
         let best = _monumentUplightSpots[0];
         let bestD = Infinity;

@@ -1,4 +1,5 @@
 import { THREE } from '../core/libs.js';
+import { createHero, defaultGender, loadHeroes } from './hero-avatars.js';
 
     // ==========================================
     // CRÉATION DES AVATARS PAR PALIER DE ROOM (1 PERSO SIGNATURE PAR PALIER × 4 VARIANTES)
@@ -9,6 +10,26 @@ import { THREE } from '../core/libs.js';
         2: { modelIdx: 0, charName: 'Beatmaker', shortTab: 'Niv.2 Beatmaker', label: 'HOME-STUDIO RÉNOVÉ · NIV.2', subtitle: 'Beatmaker — Casque audio, cheveux noirs mi-longs à frange, haut sans manches & manches claires' },
         3: { modelIdx: 1, charName: 'Cyber-DJ', shortTab: 'Niv.3 Cyber-DJ', label: 'STUDIO ARCHITECTE · NIV.3', subtitle: 'Cyber-DJ — Visor LED cyan & veste technique noire/cyan à sangles' },
         4: { modelIdx: 3, charName: 'Producer', shortTab: '42e Producer', label: 'STUDIO PRO 42E ÉTAGE · NIV.4', subtitle: 'Exec Producer — Lunettes de soleil, barbe, t-shirt graphique & montre' }
+    };
+
+    // Allure propre à chaque VIP et artiste du label (personnages fictifs)
+    const CAST_LOOKS = {
+        vip_zandame: { model: 'Male_Adult_10', kit: ['cap', 'chain', 'goatee'], spec: { torso: '#4c1d95', pants: '#18181b', shoes: '#f5f3ff', cap: '#2e1065', metal: '#e2e8f0' } },
+        vip_joule: { model: 'Male_Adult_20', kit: ['shades', 'chain', 'watch'], spec: { torso: '#f1c40f', pants: '#1e293b', shoes: '#fafafa', shades: '#0b0c10', metal: '#fbbf24' } },
+        vip_disiznot: { model: 'Male_Adult_04', kit: ['headphones'], spec: { torso: '#14532d', pants: '#3f3a2f', shoes: '#e5e7eb', hp: '#0f172a', metal: '#d4af37' } },
+        vip_rosmii: { model: 'Female_Adult_04', kit: ['headphones', 'chain'], spec: { torso: '#0c4a6e', pants: '#27272a', shoes: '#0b0b0d', hp: '#e2e8f0', metal: '#cbd5e1' } },
+        vip_rival_scout: { model: 'Male_Adult_09', kit: ['shades', 'beard', 'chain'], spec: { torso: '#111114', pants: '#1c1c21', shoes: '#7f1d1d', shades: '#160407', metal: '#fb7185' } },
+        street_fto: { model: 'Male_Adult_20', kit: ['cap', 'goatee'], spec: { torso: '#78350f', pants: '#334155', shoes: '#fef3c7', cap: '#f59e0b', metal: '#fbbf24' } },
+        kaelen: { model: 'Male_Adult_10', kit: ['visor', 'tech'], spec: { torso: '#0b1020', pants: '#0a0f18', shoes: '#e0f2fe', techPanel: '#5b21b6', glow: '#e879f9' } },
+        nora: { model: 'Female_Adult_08', kit: ['chain', 'watch'], spec: { torso: '#b45309', sleeves: '#b45309', pants: '#1f2937', shoes: '#111111', metal: '#fbbf24' } },
+        zed808: { model: 'Male_Adult_04', kit: ['chain', 'shades'], spec: { torso: '#0a0a0c', pants: '#17171b', shoes: '#f8fafc', shades: '#090a0e', metal: '#e2e8f0' } },
+        milo: { model: 'Male_Adult_20', kit: ['headphones', 'goatee'], spec: { torso: '#dcd3c0', pants: '#44403c', shoes: '#78350f', hp: '#5b4032', metal: '#d4af37' } }
+    };
+
+    /** 'm' ou 'f' : choix en cours à l'écran, sinon sauvegarde, sinon le personnage d'origine du palier. */
+    window.getAvatarGender = function(tier) {
+        const st = (typeof state !== 'undefined' && state) ? state : null, g = window._pendingAvatarGender || (st && st.avatarGender);
+        return (g === 'm' || g === 'f') ? g : defaultGender(Math.max(1, Math.min(4, parseInt(tier, 10) || 1)));
     };
 
     const MODEL_TO_TIER = { 2: 1, 0: 2, 1: 3, 3: 4 };
@@ -748,7 +769,7 @@ import { THREE } from '../core/libs.js';
         return geo.clone();
     }
 
-    function createAvatarGroup(styleIndex, tier = null, variant = null) {
+    function createAvatarGroup(styleIndex, tier = null, variant = null, look = null) {
         const group = new THREE.Group();
         const resolvedTier = (tier !== null && tier !== undefined)
             ? Math.max(1, Math.min(4, parseInt(tier, 10) || 1))
@@ -759,6 +780,10 @@ import { THREE } from '../core/libs.js';
         const resolvedVariant = (variant !== null && variant !== undefined)
             ? Math.max(0, Math.min(3, parseInt(variant, 10) || 0))
             : 0;
+
+        const cast = look && CAST_LOOKS[look];
+        const hero = createHero(cast ? { tier: resolvedTier, ...cast } : { tier: resolvedTier, gender: window.getAvatarGender(resolvedTier), spec: window.getAvatarVariantSpec(resolvedTier, resolvedVariant) });
+        if (hero) return hero;
 
         const isFemale = (sIdx === 0);
         const varSpec = window.getAvatarVariantSpec(resolvedTier, resolvedVariant);
@@ -2062,6 +2087,11 @@ import { THREE } from '../core/libs.js';
         // ==========================================
         window.updateAvatarIdleAnimation = function(group, tSec, seed = 0) {
             if (!group) return;
+            const hero = group.userData && group.userData.hero;
+            if (hero) { // avatars réalistes : respiration, regard et clignements sont dans leur propre animation
+                hero.look((group.userData.baseHeadYaw ?? 0) * 0.9, (group.userData.baseHeadPitch ?? 0));
+                return;
+            }
             const t = tSec + seed * 3.17;
 
             // 1. Respiration thoracique (~0.28 Hz) & léger mouvement d'épaules
@@ -2505,7 +2535,39 @@ import { THREE } from '../core/libs.js';
         };
 
         globalThis.avatars = [];
+        /** Les modèles réalistes viennent d'arriver, ou le genre a changé : on refait portraits, vitrines et figurants. */
+        function rebuildAvatarVisuals() {
+            globalThis.avatars = [];
+            initAvatars();
+            window._loginThumbCache = {};
+            window._liveCardRig = null;
+            window._loginHeroRig = null;
+            const login = document.getElementById('login-screen');
+            if (login && login.style.display !== 'none') window.syncLoginAvatarStyleUI(window._loginUnlockedMaxTier, window._loginSelectedTier, window._loginSelectedVariant);
+            else window.refreshActiveAvatarVisuals();
+            const modal = document.getElementById('avatar-variant-modal');
+            if (modal && !modal.classList.contains('hidden')) window.openAvatarVariantModal(window._pendingVariantTier);
+            if (typeof window.syncProStudioGuests3D === 'function') window.syncProStudioGuests3D();
+            window.dispatchEvent(new Event('avatar-models-changed'));
+        }
+        window.addEventListener('heroes-ready', rebuildAvatarVisuals);
+
+        window.setAvatarGender = function(g) {
+            if (g !== 'm' && g !== 'f') return;
+            window._pendingAvatarGender = g;
+            const login = document.getElementById('login-screen');
+            if (login && login.style.display !== 'none') window._loginVariantTouched = true;
+            else if (typeof state !== 'undefined' && state) { state.avatarGender = g; window._pendingAvatarGender = null; if (typeof saveGame === 'function') saveGame(); }
+            rebuildAvatarVisuals();
+            try { if (typeof playBleep === 'function') playBleep(); } catch (e) {}
+        };
+        function syncGenderButtons(tier) {
+            const g = window.getAvatarGender(tier);
+            document.querySelectorAll('[data-avatar-gender]').forEach((b) => { const on = b.dataset.avatarGender === g; b.classList.toggle('bg-amber-500/20', on); b.classList.toggle('border-amber-400/80', on); b.classList.toggle('text-amber-200', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+        }
+
         function initAvatars() {
+            loadHeroes();
             if (globalThis.avatars.length > 0) return;
             globalThis.avatars = [
                 { id: 'Beatmaker', img: generateAvatarImage(0, 2, 0) },
@@ -2606,7 +2668,7 @@ import { THREE } from '../core/libs.js';
             const sumEl = document.getElementById('av-modal-selected-summary');
             const btnEl = document.getElementById('av-variant-confirm-btn');
             if (sumEl && vSpec) {
-                sumEl.innerHTML = `<span class="text-white font-bold">${vSpec.name}</span> <span class="text-slate-400">· ${vSpec.desc}</span>`;
+                sumEl.innerHTML = `<span class="text-white font-bold">${vSpec.name}</span> <span class="text-slate-400">· ${window.getAvatarGender(t) === 'f' ? vSpec.desc.replace(/ ?(barbiche|barbe) &/, ' &').replace(', &', ' &') : vSpec.desc}</span>`;
             }
             if (btnEl && vSpec) {
                 btnEl.textContent = isEquipped ? `✓ ${vSpec.name.toUpperCase()} (ÉQUIPÉ)` : `✨ ÉQUIPER · ${vSpec.name.toUpperCase()}`;
@@ -2677,6 +2739,7 @@ import { THREE } from '../core/libs.js';
             if (eyebrow) eyebrow.textContent = isManualOpen ? `👕 VESTIAIRE` : `✨ DÉBLOQUÉ`;
             if (title) title.textContent = `${meta.charName.toUpperCase()}`;
             if (sub) sub.textContent = shortTags[t] || '';
+            syncGenderButtons(t);
 
             // Onglets des 4 personnages / paliers (compacts, lisibles, avec badge de niveau)
             if (tabsEl) {
@@ -2781,6 +2844,7 @@ import { THREE } from '../core/libs.js';
             window._loginSelectedVariant = v;
             if (typeof selectedAvatarIndex !== 'undefined') selectedAvatarIndex = charIdx;
 
+            syncGenderButtons(t);
             const badge = document.getElementById('login-avatar-tier-badge');
             if (badge) {
                 badge.textContent = t === 4 ? `42e Pro · ${meta.charName}` : `Niv.${t} · ${meta.charName}`;

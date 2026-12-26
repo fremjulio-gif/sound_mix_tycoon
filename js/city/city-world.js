@@ -1,5 +1,13 @@
 import { THREE, GLTFLoader, MeshoptDecoder } from '../core/libs.js';
-import { setupMaterialForCsm } from './city-postfx.js';
+import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
+import { batchStaticMeshes, registerAllInstanced, updateInstancedLods } from './city-batch.js';
+import { getQuality } from '../core/quality.js';
+import { makeBeamMaterial } from '../core/cine-pipeline.js';
+import { addGroundDetail, getPaving, makeLawnMaterial } from './city-materials.js';
+import { buildNantesTrees, updateNantesTrees } from './nantes-trees.js';
+import { buildTramStations, updateTramStations } from './tram-stations.js';
+import { areStreetsReady, loadNantesStreets, updateNantesStreets } from './nantes-streets.js';
+import { loadNantesFacades, updateNantesFacades } from './nantes-facades.js';
 import {
     buildNantesMonuments,
     tickNantesMonuments,
@@ -46,6 +54,7 @@ const _bldgEmissiveMats = [];
 const _streetPointLights = [];
 let _lampHaloMat = null;
 let _lampConeMat = null;
+let _lampBulbMats = [];
 let _morrisPosterMat = null;
 let _waterMat = null;
 let _waterBumpTex = null;
@@ -73,8 +82,6 @@ let _rainIntensity = 0;
 const _facadeSourceCache = Object.create(null);
 let _barkPair = null;
 let _planeBarkPair = null;
-let _foliageCardTex = null;
-let _magnoliaCardTex = null;
 let _morrisPosterTex = null;
 let _matLibrary = null;
 
@@ -695,7 +702,7 @@ function getMaterialLibrary() {
 
     const roadC = document.createElement('canvas'); roadC.width = 256; roadC.height = 256;
     const rCtx = roadC.getContext('2d');
-    rCtx.fillStyle = '#202530'; rCtx.fillRect(0, 0, 256, 256);
+    rCtx.fillStyle = '#35342f'; rCtx.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 5200; i++) {
         rCtx.fillStyle = (i % 3 === 0) ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.24)';
         rCtx.fillRect((i * 73) % 256, (i * 139) % 256, 2, 2);
@@ -711,7 +718,7 @@ function getMaterialLibrary() {
     rCtx.beginPath(); rCtx.moveTo(64, 18); rCtx.lineTo(79, 86); rCtx.lineTo(72, 168); rCtx.stroke();
     rCtx.beginPath(); rCtx.moveTo(192, 95); rCtx.lineTo(176, 188); rCtx.stroke();
     // Crisp Nantes granite sidewalk curbs & dark rain gutters flanking both sides of carriageway
-    rCtx.fillStyle = '#a4aab6';
+    rCtx.fillStyle = '#9b958a';
     rCtx.fillRect(0, 0, 15, 256);
     rCtx.fillRect(241, 0, 15, 256);
     rCtx.fillStyle = 'rgba(20, 24, 32, 0.5)';
@@ -719,46 +726,9 @@ function getMaterialLibrary() {
         rCtx.fillRect(0, y, 15, 2);
         rCtx.fillRect(241, y, 15, 2);
     }
-    rCtx.fillStyle = '#10141d';
+    rCtx.fillStyle = '#1f1e1b';
     rCtx.fillRect(15, 0, 6, 256);
     rCtx.fillRect(235, 0, 6, 256);
-    // Worn white edge lines & weathered dashed center road divider
-    rCtx.fillStyle = 'rgba(226, 232, 240, 0.42)';
-    rCtx.fillRect(25, 0, 4, 256);
-    rCtx.fillRect(227, 0, 4, 256);
-    rCtx.fillStyle = 'rgba(226, 232, 240, 0.52)';
-    for (let y = 0; y < 256; y += 64) rCtx.fillRect(126, y + 8, 4, 34);
-
-    // Historic Nantes granite-cobble roadway (Bouffay / Graslin / Château) with light granite curbs
-    const roadCobbleC = document.createElement('canvas'); roadCobbleC.width = 256; roadCobbleC.height = 256;
-    const roadCobbleB = document.createElement('canvas'); roadCobbleB.width = 256; roadCobbleB.height = 256;
-    const rcCtx = roadCobbleC.getContext('2d');
-    const rcbCtx = roadCobbleB.getContext('2d');
-    rcCtx.fillStyle = '#333945'; rcCtx.fillRect(0, 0, 256, 256);
-    rcbCtx.fillStyle = 'rgb(75,75,75)'; rcbCtx.fillRect(0, 0, 256, 256);
-    let rcRow = 0;
-    for (let y = 0; y < 256; y += 16) {
-        const off = (rcRow % 2) * 12;
-        for (let x = -24; x < 280; x += 24) {
-            const v = (((rcRow * 17 + Math.floor(x / 24) * 29) % 17) - 8) * 1.6;
-            const g = Math.max(66, Math.min(110, Math.round(86 + v)));
-            rcCtx.fillStyle = `rgb(${g}, ${g + 4}, ${g + 12})`;
-            rcCtx.fillRect(x + off + 1, y + 1, 22, 14);
-            rcbCtx.fillStyle = 'rgb(195,195,195)';
-            rcbCtx.fillRect(x + off + 1, y + 1, 22, 14);
-        }
-        rcRow++;
-    }
-    rcCtx.fillStyle = '#a8aeb9';
-    rcCtx.fillRect(0, 0, 16, 256);
-    rcCtx.fillRect(240, 0, 16, 256);
-    rcCtx.fillStyle = '#181c26';
-    rcCtx.fillRect(16, 0, 5, 256);
-    rcCtx.fillRect(235, 0, 5, 256);
-    rcbCtx.fillStyle = 'rgb(230,230,230)';
-    rcbCtx.fillRect(0, 0, 16, 256);
-    rcbCtx.fillRect(240, 0, 16, 256);
-
     const waterBumpC = document.createElement('canvas'); waterBumpC.width = 256; waterBumpC.height = 256;
     const wbCtx = waterBumpC.getContext('2d');
     const wbImg = wbCtx.createImageData(256, 256);
@@ -791,43 +761,6 @@ function getMaterialLibrary() {
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1
     });
-
-    const parkC = document.createElement('canvas'); parkC.width = 512; parkC.height = 512;
-    const pCtx = parkC.getContext('2d');
-    const parkB = document.createElement('canvas'); parkB.width = 512; parkB.height = 512;
-    const pbCtx = parkB.getContext('2d');
-    pCtx.fillStyle = '#36653a'; pCtx.fillRect(0, 0, 512, 512);
-    pbCtx.fillStyle = 'rgb(126,126,126)'; pbCtx.fillRect(0, 0, 512, 512);
-    // Soft low-contrast soil & turf patches (no crisp square blocks)
-    for (let i = 0; i < 420; i++) {
-        const hx = Math.abs(Math.sin(i * 19.31 + 0.7) * 43758.5453) % 1;
-        const hy = Math.abs(Math.sin(i * 41.73 + 2.3) * 43758.5453) % 1;
-        const r = 12 + (i % 18);
-        const cx = hx * 512, cy = hy * 512;
-        const g = pCtx.createRadialGradient(cx, cy, 0, cx, cy, r);
-        g.addColorStop(0, i % 2 === 0 ? 'rgba(68,116,66,0.14)' : 'rgba(38,74,42,0.14)');
-        g.addColorStop(1, 'rgba(54,101,58,0)');
-        pCtx.fillStyle = g;
-        pCtx.beginPath(); pCtx.arc(cx, cy, r, 0, Math.PI * 2); pCtx.fill();
-    }
-    // Fine dense grass blades
-    const grassBlades = ['rgba(66,118,64,0.34)', 'rgba(42,84,46,0.32)', 'rgba(84,132,72,0.28)', 'rgba(52,98,56,0.34)'];
-    for (let i = 0; i < 16000; i++) {
-        const hx = Math.abs(Math.sin(i * 12.9898 + 1.23) * 43758.5453) % 1;
-        const hy = Math.abs(Math.sin(i * 78.233 + 4.56) * 43758.5453) % 1;
-        const gx = hx * 512, gy = hy * 512;
-        const tilt = (((i % 7) - 3) * 0.45);
-        pCtx.strokeStyle = grassBlades[i % grassBlades.length];
-        pCtx.lineWidth = 1.1;
-        pCtx.beginPath();
-        pCtx.moveTo(gx, gy);
-        pCtx.lineTo(gx + tilt, gy - (2.4 + (i % 3) * 0.9));
-        pCtx.stroke();
-        if (i % 2 === 0) {
-            pbCtx.fillStyle = (i % 4 === 0) ? 'rgba(155,155,155,0.25)' : 'rgba(100,100,100,0.25)';
-            pbCtx.fillRect(gx, gy, 1.4, 2.6);
-        }
-    }
 
     const slateC = document.createElement('canvas'); slateC.width = 512; slateC.height = 512;
     const sCtx = slateC.getContext('2d');
@@ -881,7 +814,7 @@ function getMaterialLibrary() {
 
     const curbC = document.createElement('canvas'); curbC.width = 128; curbC.height = 128;
     const cuCtx = curbC.getContext('2d');
-    cuCtx.fillStyle = '#9aa1ab'; cuCtx.fillRect(0, 0, 128, 128);
+    cuCtx.fillStyle = '#a39d92'; cuCtx.fillRect(0, 0, 128, 128);
     for (let y = 0; y < 128; y += 32) {
         cuCtx.fillStyle = 'rgba(30,36,44,0.32)';
         cuCtx.fillRect(0, y, 128, 2);
@@ -936,9 +869,9 @@ function getMaterialLibrary() {
             polygonOffsetUnits: -2
         }),
         mat_road_cobble: new THREE.MeshStandardMaterial({
-            map: makeScaledCanvasTexture(roadCobbleC, true, 1, 1),
-            bumpMap: makeScaledCanvasTexture(roadCobbleB, false, 1, 1),
-            bumpScale: 0.09,
+            map: getPaving('sett').map,
+            bumpMap: getPaving('sett').bumpMap,
+            bumpScale: 1.3,
             vertexColors: true,
             roughness: 0.84,
             metalness: 0.06,
@@ -958,10 +891,10 @@ function getMaterialLibrary() {
             const tCtx = tbC.getContext('2d');
             const bCtx = tbB.getContext('2d');
             // Nantes granite-paved / concrete-sleeper dedicated tramway platform
-            tCtx.fillStyle = '#474e59'; tCtx.fillRect(0, 0, 256, 256);
+            tCtx.fillStyle = '#8b867c'; tCtx.fillRect(0, 0, 256, 256);
             bCtx.fillStyle = 'rgb(125,125,125)'; bCtx.fillRect(0, 0, 256, 256);
             // Outer stone curbs framing the tram corridor
-            tCtx.fillStyle = '#8b93a2';
+            tCtx.fillStyle = '#b5afa3';
             tCtx.fillRect(0, 0, 14, 256);
             tCtx.fillRect(242, 0, 14, 256);
             bCtx.fillStyle = 'rgb(215,215,215)';
@@ -990,27 +923,21 @@ function getMaterialLibrary() {
             });
         })(),
         mat_tram: new THREE.MeshStandardMaterial({
-            color: '#f1f5f9',
+            color: '#8f9195',
             vertexColors: true,
-            roughness: 0.18,
-            metalness: 0.94,
+            roughness: 0.34,
+            metalness: 0.9,
             polygonOffset: true,
             polygonOffsetFactor: -4,
             polygonOffsetUnits: -4
         }),
         mat_water: _waterMat,
-        mat_park: new THREE.MeshStandardMaterial({
-            map: makeScaledCanvasTexture(parkC, true, 3.6, 3.6),
-            bumpMap: makeScaledCanvasTexture(parkB, false, 3.6, 3.6),
-            bumpScale: 0.05,
-            vertexColors: true,
-            roughness: 0.90,
-            metalness: 0.02,
-            polygonOffset: true,
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -1
-        })
+        mat_park: makeLawnMaterial(-1)
     };
+    addGroundDetail(_matLibrary.mat_road, 1);
+    addGroundDetail(_matLibrary.mat_road_cobble, 0, { tile: getPaving('sett').tile });
+    addGroundDetail(_matLibrary.mat_tram_bed);
+    addGroundDetail(_matLibrary.mat_curb);
     return _matLibrary;
 }
 
@@ -1076,183 +1003,9 @@ function getBarkTextures() {
     return _barkPair;
 }
 
-function getPlaneBarkTextures() {
-    if (_planeBarkPair) return _planeBarkPair;
-    const W = 256, H = 512;
-    const c = document.createElement('canvas'); c.width = W; c.height = H;
-    const b = document.createElement('canvas'); b.width = W; b.height = H;
-    const ctx = c.getContext('2d');
-    const bCtx = b.getContext('2d');
-    // Authentic Nantes Platanus mottled exfoliating bark (soft subtle taupe/olive/cream flakes, no camouflage contrast)
-    ctx.fillStyle = '#7e7769'; ctx.fillRect(0, 0, W, H);
-    bCtx.fillStyle = 'rgb(142,142,142)'; bCtx.fillRect(0, 0, W, H);
-    const plates = ['#968f7f', '#898172', '#706a5c', '#a29b8a', '#7c7666'];
-    for (let i = 0; i < 420; i++) {
-        const hx = Math.abs(Math.sin(i * 19.31 + 2.1) * 43758.5453) % 1;
-        const hy = Math.abs(Math.sin(i * 43.17 + 0.5) * 43758.5453) % 1;
-        const rx = 4 + (i % 10), ry = 10 + (i % 20);
-        ctx.fillStyle = plates[i % plates.length];
-        ctx.beginPath();
-        ctx.ellipse(hx * W, hy * H, rx, ry, (i % 5) * 0.16, 0, Math.PI * 2);
-        ctx.fill();
-        bCtx.fillStyle = (i % 3 === 0) ? 'rgb(112,112,112)' : 'rgb(168,168,168)';
-        bCtx.beginPath();
-        bCtx.ellipse(hx * W, hy * H, rx, ry, 0, 0, Math.PI * 2);
-        bCtx.fill();
-    }
-    ctx.strokeStyle = 'rgba(48, 42, 34, 0.18)';
-    ctx.lineWidth = 1.5;
-    for (let x = 8; x < W; x += 14) {
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + ((x % 28) ? 3 : -3), H); ctx.stroke();
-    }
-    _planeBarkPair = {
-        map: makeScaledCanvasTexture(c, true, 1, 3),
-        bumpMap: makeScaledCanvasTexture(b, false, 1, 3)
-    };
-    return _planeBarkPair;
-}
 
-function createFoliageCardTexture() {
-    if (_foliageCardTex) return _foliageCardTex;
-    const S = 512;
-    const c = document.createElement('canvas');
-    c.width = S; c.height = S;
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, S, S);
 
-    ctx.strokeStyle = '#3b2e22';
-    ctx.lineCap = 'round';
-    [
-        [256, 468, 256, 90, 6], [256, 370, 125, 200, 4.5], [256, 355, 390, 195, 4.5],
-        [256, 260, 145, 115, 3.5], [256, 250, 365, 118, 3.5], [256, 400, 95, 310, 3.5],
-        [256, 395, 415, 305, 3.5], [175, 250, 82, 165, 2.5], [335, 245, 430, 160, 2.5]
-    ].forEach(([x0, y0, x1, y1, lw]) => {
-        ctx.lineWidth = lw;
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.quadraticCurveTo((x0 + x1) * 0.5, (y0 + y1) * 0.5 + 14, x1, y1);
-        ctx.stroke();
-    });
 
-    // Lobed, irregular silhouette (580 leaves) — no circular perimeter
-    const shades = ['#1a3015', '#24401d', '#2e4e24', '#395d2c', '#456d34', '#547d3f', '#658f49', '#779e55'];
-    const totalLeaves = 580;
-    for (let i = 0; i < totalLeaves; i++) {
-        const ang = i * 2.39996;
-        const t = i / totalLeaves;
-        const lobeMod = 0.72 + 0.34 * Math.sin(ang * 5.0 + 0.6) + 0.16 * Math.cos(ang * 3.0 - 0.8);
-        const rad = (14 + Math.sqrt(t) * 172) * lobeMod;
-        const jitter = ((Math.sin(i * 17.3) * 0.5 + 0.5) - 0.5) * 34;
-        const lx = 256 + Math.cos(ang) * (rad + jitter);
-        const ly = 248 + Math.sin(ang) * (rad + jitter) * 0.88;
-        if (lx < 16 || lx > 496 || ly < 16 || ly > 496) continue;
-        const lLen = 15 + (i % 5) * 3.4;
-        const lWid = lLen * 0.54;
-        ctx.save();
-        ctx.translate(lx, ly);
-        ctx.rotate(ang + ((i % 9) - 4) * 0.36);
-        const shadeIdx = Math.min(shades.length - 1, Math.floor((t * 0.55 + (1 - ly / 512) * 0.45) * shades.length));
-        ctx.fillStyle = shades[Math.max(0, shadeIdx)];
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.bezierCurveTo(lWid, lLen * 0.32, lWid * 0.72, lLen * 0.82, 0, lLen);
-        ctx.bezierCurveTo(-lWid * 0.72, lLen * 0.82, -lWid, lLen * 0.32, 0, 0);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.anisotropy = 4;
-    if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
-    _foliageCardTex = tex;
-    return tex;
-}
-
-function createMagnoliaCardTexture() {
-    if (_magnoliaCardTex) return _magnoliaCardTex;
-    const S = 512;
-    const c = document.createElement('canvas');
-    c.width = S; c.height = S;
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, S, S);
-    const leafShades = ['#1a3822', '#22472b', '#2c5636', '#386641', '#46784e'];
-    for (let i = 0; i < 460; i++) {
-        const ang = i * 2.39996;
-        const t = i / 460;
-        const lobeMod = 0.74 + 0.30 * Math.sin(ang * 4.0 + 1.1) + 0.14 * Math.cos(ang * 3.0);
-        const rad = (16 + Math.sqrt(t) * 168) * lobeMod;
-        const lx = 256 + Math.cos(ang) * rad;
-        const ly = 252 + Math.sin(ang) * rad * 0.88;
-        if (lx < 16 || lx > 496 || ly < 16 || ly > 496) continue;
-        const lLen = 17 + (i % 4) * 3.8;
-        const lWid = lLen * 0.50;
-        ctx.save();
-        ctx.translate(lx, ly);
-        ctx.rotate(ang + ((i % 7) - 3) * 0.32);
-        ctx.fillStyle = leafShades[Math.min(leafShades.length - 1, Math.floor((t * 0.6 + (1 - ly / 512) * 0.4) * leafShades.length))];
-        ctx.beginPath();
-        ctx.ellipse(0, lLen * 0.5, lWid * 0.55, lLen * 0.5, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-    }
-    for (let i = 0; i < 24; i++) {
-        const ang = i * 2.39996 + 0.5;
-        const rad = 40 + (i / 24) * 135;
-        const bx = 256 + Math.cos(ang) * rad;
-        const by = 240 + Math.sin(ang) * rad * 0.85;
-        ctx.fillStyle = (i % 3 === 0) ? '#f7dce7' : '#fff8f2';
-        for (let p = 0; p < 5; p++) {
-            const pa = (p / 5) * Math.PI * 2;
-            ctx.beginPath();
-            ctx.ellipse(bx + Math.cos(pa) * 5, by + Math.sin(pa) * 5, 6.5, 3.8, pa, 0, Math.PI * 2);
-            ctx.fill();
-        }
-        ctx.fillStyle = '#fde68a';
-        ctx.beginPath();
-        ctx.arc(bx, by, 3, 0, Math.PI * 2);
-        ctx.fill();
-    }
-    const tex = new THREE.CanvasTexture(c);
-    tex.anisotropy = 4;
-    if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
-    _magnoliaCardTex = tex;
-    return tex;
-}
-
-function buildCrossedFoliageGeo(size) {
-    // Merge 3 non-coplanar quads (0 deg, 90 deg, +35 deg tilted canopy plane) so foliage never looks like a flat disc
-    const base = new THREE.PlaneGeometry(size, size);
-    const rotMats = [
-        new THREE.Matrix4().makeRotationY(0),
-        new THREE.Matrix4().makeRotationY(Math.PI * 0.5),
-        new THREE.Matrix4().multiplyMatrices(new THREE.Matrix4().makeRotationY(Math.PI * 0.25), new THREE.Matrix4().makeRotationX(0.62))
-    ];
-    const posArr = [], normArr = [], uvArr = [], idxArr = [];
-    let vOff = 0;
-    const p = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
-    for (const m of rotMats) {
-        nm.getNormalMatrix(m);
-        const pAttr = base.attributes.position, nAttr = base.attributes.normal, uAttr = base.attributes.uv;
-        for (let i = 0; i < pAttr.count; i++) {
-            p.fromBufferAttribute(pAttr, i).applyMatrix4(m);
-            n.fromBufferAttribute(nAttr, i).applyMatrix3(nm).normalize();
-            posArr.push(p.x, p.y, p.z);
-            normArr.push(n.x, n.y, n.z);
-            uvArr.push(uAttr.getX(i), uAttr.getY(i));
-        }
-        const iAttr = base.index;
-        for (let i = 0; i < iAttr.count; i++) idxArr.push(iAttr.getX(i) + vOff);
-        vOff += pAttr.count;
-    }
-    base.dispose();
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(normArr, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
-    g.setIndex(idxArr);
-    return g;
-}
 
 function createTreeGrateTexture() {
     const S = 256;
@@ -1345,26 +1098,30 @@ export function refreshCityDynamicSigns() {
 function buildMntTerrainMesh(root) {
     if (!_manifest || !_manifest.mnt) return;
     const { n, heightsDm } = _manifest.mnt;
-    const geo = new THREE.PlaneGeometry(2800, 2800, n - 1, n - 1);
+    // Maillage 4x plus fin que le MNT : il épouse l'interpolation bilinéaire, donc le sol affleure la voirie
+    const fine = (n - 1) * 4 + 1, coarse = new Float32Array(n * n);
+    const geo = new THREE.PlaneGeometry(2800, 2800, fine - 1, fine - 1);
     geo.rotateX(-Math.PI / 2);
+    for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) {
+        const vx = ix * 50 - 1400, vz = iz * 50 - 1400;
+        let h = (heightsDm[iz * n + ix] * 0.1) - 0.05;
+        const nearWater = isRawWaterBit(vx, vz) || (h < 0.34 && (isRawWaterBit(vx + 10, vz) || isRawWaterBit(vx - 10, vz) || isRawWaterBit(vx, vz + 10) || isRawWaterBit(vx, vz - 10)));
+        if (nearWater) h = Math.min(h, -1.4);
+        coarse[iz * n + ix] = h;
+    }
 
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
-    const lowCol = new THREE.Color('#787e88');
-    const midCol = new THREE.Color('#8c919b');
-    const highCol = new THREE.Color('#9da1aa');
+    const lowCol = new THREE.Color('#a19d96');
+    const midCol = new THREE.Color('#b9b4ab');
+    const highCol = new THREE.Color('#c9c4ba');
 
     for (let i = 0; i < pos.count; i++) {
         const vx = pos.getX(i);
         const vz = pos.getZ(i);
-        const ix = Math.max(0, Math.min(n - 1, Math.round((vx + 1400) / 50)));
-        const iz = Math.max(0, Math.min(n - 1, Math.round((vz + 1400) / 50)));
-        let h = (heightsDm[iz * n + ix] * 0.1) - 0.24;
-        const nearWater = isRawWaterBit(vx, vz) || (h < 0.15 && (
-            isRawWaterBit(vx + 10, vz) || isRawWaterBit(vx - 10, vz) ||
-            isRawWaterBit(vx, vz + 10) || isRawWaterBit(vx, vz - 10)
-        ));
-        if (nearWater) h = Math.min(h, -1.4);
+        const fx = Math.min(n - 1.001, Math.max(0, (vx + 1400) / 50)), fz = Math.min(n - 1.001, Math.max(0, (vz + 1400) / 50));
+        const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz, k = iz * n + ix;
+        const h = (coarse[k] * (1 - tx) + coarse[k + 1] * tx) * (1 - tz) + (coarse[k + n] * (1 - tx) + coarse[k + n + 1] * tx) * tz;
         pos.setY(i, h);
 
         const c = h < 1.2 ? lowCol : (h < 6.0 ? midCol : highCol);
@@ -1375,15 +1132,16 @@ function buildMntTerrainMesh(root) {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    const cobble = getCobblestoneTextures();
+    const cobble = getPaving('slab');
     _terrainMat = new THREE.MeshStandardMaterial({
         map: cobble.map,
         bumpMap: cobble.bumpMap,
-        bumpScale: 0.08,
+        bumpScale: 1.1,
         vertexColors: true,
         roughness: 0.90,
         metalness: 0.05
     });
+    addGroundDetail(_terrainMat, 0, { tile: cobble.tile, core: true });
     setupMaterialForCsm(_terrainMat);
     const terrainMesh = new THREE.Mesh(geo, _terrainMat);
     terrainMesh.receiveShadow = true;
@@ -1526,161 +1284,23 @@ function buildOsmPropsInstances(root) {
 
     // 1b. Realistic Proportional Nantes Trees (10-18m Architectural Scale + 5 Limbs + Stratified Foliage)
     if (rawTrees.length > 0) {
-        const barkPair = getPlaneBarkTextures();
-        const barkMat = new THREE.MeshStandardMaterial({
-            map: barkPair.map,
-            bumpMap: barkPair.bumpMap,
-            bumpScale: 0.14,
-            roughness: 0.92,
-            metalness: 0.0
-        });
-        setupMaterialForCsm(barkMat);
-        const grateMat = new THREE.MeshStandardMaterial({
-            map: createTreeGrateTexture(),
-            roughness: 0.72,
-            metalness: 0.45
-        });
+        const grateMat = new THREE.MeshStandardMaterial({ map: createTreeGrateTexture(), roughness: 0.72, metalness: 0.45 });
         setupMaterialForCsm(grateMat);
         const grateInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.75, 0.24, 1.75), grateMat, rawTrees.length);
-        const trunkGeo = new THREE.CylinderGeometry(0.18, 0.36, 5.4, 8);
-        trunkGeo.translate(0, 2.7, 0);
-        const trunkInst = new THREE.InstancedMesh(trunkGeo, barkMat, rawTrees.length);
-
-        const limbGeo = new THREE.CylinderGeometry(0.06, 0.16, 3.2, 6);
-        limbGeo.translate(0, 1.6, 0);
-        const limbInst = new THREE.InstancedMesh(limbGeo, barkMat, rawTrees.length * 5);
-
-        const regularTrees = [];
-        const magnoliaTrees = [];
-        rawTrees.forEach((tr, i) => {
-            if (Number(tr[2]) === 2) magnoliaTrees.push({ tr, i });
-            else regularTrees.push({ tr, i });
-        });
-
-        const makeLeafShaderHook = (mat) => {
-            mat.onBeforeCompile = (shader) => {
-                shader.uniforms.uTime = _foliageUniforms.uTime;
-                shader.uniforms.uWindStrength = _foliageUniforms.uWindStrength;
-                shader.vertexShader = 'uniform float uTime;\nuniform float uWindStrength;\n' + shader.vertexShader;
-                shader.vertexShader = shader.vertexShader.replace(
-                    '#include <begin_vertex>',
-                    `#include <begin_vertex>
-                    vec3 instOrigin = vec3(0.0);
-                    #ifdef USE_INSTANCING
-                        instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
-                    #endif
-                    float swayPhase = instOrigin.x * 0.27 + instOrigin.z * 0.31 + uTime * 1.65;
-                    float swayAmt = (0.05 + max(0.0, uv.y - 0.15) * 0.11) * uWindStrength;
-                    transformed.x += sin(swayPhase) * swayAmt;
-                    transformed.z += cos(swayPhase * 0.83) * swayAmt * 0.65;`
-                );
-            };
-            setupMaterialForCsm(mat);
-        };
-
-        const leafMat = new THREE.MeshStandardMaterial({
-            map: createFoliageCardTexture(),
-            alphaTest: 0.42,
-            side: THREE.DoubleSide,
-            roughness: 0.86,
-            metalness: 0.0,
-            color: '#ffffff'
-        });
-        makeLeafShaderHook(leafMat);
-
-        const magLeafMat = new THREE.MeshStandardMaterial({
-            map: createMagnoliaCardTexture(),
-            alphaTest: 0.42,
-            side: THREE.DoubleSide,
-            roughness: 0.72,
-            metalness: 0.02,
-            color: '#ffffff'
-        });
-        makeLeafShaderHook(magLeafMat);
-
-        const cardsPerTree = 10;
-        const leafInst = regularTrees.length > 0
-            ? new THREE.InstancedMesh(buildCrossedFoliageGeo(3.6), leafMat, regularTrees.length * cardsPerTree)
-            : null;
-        const magInst = magnoliaTrees.length > 0
-            ? new THREE.InstancedMesh(buildCrossedFoliageGeo(3.0), magLeafMat, magnoliaTrees.length * cardsPerTree)
-            : null;
-
-        const limbDummy = new THREE.Object3D(); limbDummy.rotation.order = 'YXZ';
-        const cardDummy = new THREE.Object3D(); cardDummy.rotation.order = 'YXZ';
-        const speciesPalettes = [
-            // 0: Platanus (12-18m plane tree: shaded core -> olive-sage -> warm sun top)
-            [new THREE.Color('#394f2d'), new THREE.Color('#6a8b4d'), new THREE.Color('#9ec274')],
-            // 1: Tilia (10-15m lush lime-green)
-            [new THREE.Color('#365728'), new THREE.Color('#689b44'), new THREE.Color('#9ecc68')],
-            // 2: Magnolia (7-11m deep glossy foliage preserving white blossom colors)
-            [new THREE.Color('#738275'), new THREE.Color('#b8c4b8'), new THREE.Color('#ffffff')],
-            // 3: Quercus (12-17m Atlantic forest oak)
-            [new THREE.Color('#2b4527'), new THREE.Color('#4f733f'), new THREE.Color('#789d5b')]
-        ];
-
-        let regCursor = 0;
-        let magCursor = 0;
-        rawTrees.forEach((tr, i) => {
-            const tx = tr[0], tz = tr[1];
-            const spIdx = Math.max(0, Math.min(3, Number(tr[2]) || 0));
-            const hSc = Number(tr[3]) || 1.0;
-            const gy = sampleNantesMnt(tx, tz) - 0.15;
-            const speciesHeightBias = spIdx === 0 ? 1.24 : (spIdx === 3 ? 1.16 : (spIdx === 1 ? 1.05 : 0.84));
-            const sc = (0.90 + ((i * 37) % 10) * 0.022) * hSc * speciesHeightBias;
-            const yaw = i * 1.15;
-            const crownSpread = spIdx === 0 ? 1.22 : (spIdx === 2 ? 0.94 : 1.06);
-            const pal = speciesPalettes[spIdx];
-
-            // Omit iron tree grates inside grassy parks; ground grates deeply (-0.23m) so none ever float on slopes
-            const inParkLawn = (tx > 940 && tz < -500) || (tx >= 120 && tx <= 320 && tz >= 5 && tz <= 65) || (tz > 580 && tx < -440);
-            dummy.rotation.set(0, yaw, 0);
-            dummy.scale.set(inParkLawn ? 0.001 : 1, inParkLawn ? 0.001 : 1, inParkLawn ? 0.001 : 1);
+        rawTrees.forEach(([tx, tz], i) => {
+            // Pas de grille de fonte dans les pelouses
+            const lawn = (tx > 940 && tz < -500) || (tx >= 120 && tx <= 320 && tz >= 5 && tz <= 65) || (tz > 580 && tx < -440);
+            dummy.rotation.set(0, i * 1.15, 0);
+            dummy.scale.setScalar(lawn ? 0.001 : 1);
             dummy.position.set(tx, sampleNantesMnt(tx, tz) - 0.11, tz);
             dummy.updateMatrix();
             grateInst.setMatrixAt(i, dummy.matrix);
-
-            // Trunk embedded deep (-0.30m) so slopes never leave floating roots
-            dummy.position.set(tx, gy - 0.25, tz);
-            dummy.rotation.set(0, yaw, 0);
-            dummy.scale.set(sc, sc, sc);
-            dummy.updateMatrix();
-            trunkInst.setMatrixAt(i, dummy.matrix);
-
-            for (let b = 0; b < 5; b++) {
-                limbDummy.position.set(tx, gy + 4.0 * sc, tz);
-                limbDummy.rotation.set(0.56 + (b % 2) * 0.16, yaw + b * (Math.PI * 2 / 5), 0);
-                limbDummy.scale.set(sc, sc, sc);
-                limbDummy.updateMatrix();
-                limbInst.setMatrixAt(i * 5 + b, limbDummy.matrix);
-            }
-
-            const targetInst = (spIdx === 2) ? magInst : leafInst;
-            const baseIdx = (spIdx === 2) ? (magCursor++ * cardsPerTree) : (regCursor++ * cardsPerTree);
-            for (let cIdx = 0; cIdx < cardsPerTree; cIdx++) {
-                const isInner = cIdx < 3;
-                const ang = yaw + cIdx * 2.39996;
-                const layerT = cIdx / (cardsPerTree - 1);
-                const r = (isInner ? 0.55 : (1.15 + (cIdx % 3) * 0.55)) * sc * crownSpread;
-                const hOff = (5.0 + layerT * 4.5) * sc;
-                cardDummy.position.set(tx + Math.cos(ang) * r, gy + hOff, tz + Math.sin(ang) * r);
-                cardDummy.rotation.set(((cIdx % 3) - 1) * 0.22, ang, ((cIdx % 5) - 2) * 0.12);
-                const cs = (0.90 + ((cIdx + i) % 4) * 0.12) * sc;
-                cardDummy.scale.set(cs, cs, cs);
-                cardDummy.updateMatrix();
-                const outIdx = baseIdx + cIdx;
-                targetInst.setMatrixAt(outIdx, cardDummy.matrix);
-                targetInst.setColorAt(outIdx, isInner ? pal[0] : (layerT > 0.62 ? pal[2] : pal[1]));
-            }
         });
-        [grateInst, trunkInst, limbInst, leafInst, magInst].forEach(inst => {
-            if (!inst) return;
-            inst.castShadow = inst !== grateInst;
-            inst.receiveShadow = true;
-            inst.instanceMatrix.needsUpdate = true;
-            if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-            root.add(inst);
-        });
+        dummy.scale.set(1, 1, 1);
+        grateInst.userData.lodRadius = 90;
+        grateInst.receiveShadow = true;
+        root.add(grateInst);
+        buildNantesTrees(root, rawTrees, sampleNantesMnt, _foliageUniforms);
     }
 
     // 2. Authentic Dual-Style Nantes Streetlamps (Heritage Lanterns in Historic Center vs Sleek Masts on Boulevards)
@@ -1691,8 +1311,9 @@ function buildOsmPropsInstances(root) {
             if (pt[0] >= -460 && pt[0] <= 680 && pt[1] >= -660 && pt[1] <= 140) historicLamps.push({ pt, i });
             else modernLamps.push({ pt, i });
         });
-        const bulbColorMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
-        const glassLanternMat = new THREE.MeshBasicMaterial({ color: '#fde68a' });
+        const bulbColorMat = new THREE.MeshBasicMaterial({ color: '#ffd48a' });
+        const glassLanternMat = new THREE.MeshBasicMaterial({ color: '#ffcf80' });
+        _lampBulbMats = [bulbColorMat, glassLanternMat];
         const modernGreyMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.72, roughness: 0.34 });
         setupMaterialForCsm(modernGreyMat);
 
@@ -1745,15 +1366,7 @@ function buildOsmPropsInstances(root) {
         const coneTex = new THREE.CanvasTexture(coneC);
         if ('colorSpace' in coneTex && THREE.SRGBColorSpace) coneTex.colorSpace = THREE.SRGBColorSpace;
 
-        _lampConeMat = new THREE.MeshBasicMaterial({
-            map: coneTex,
-            color: '#ffd690',
-            transparent: true,
-            opacity: 0.09,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            side: THREE.DoubleSide
-        });
+        _lampConeMat = makeBeamMaterial('#ffc878', 0);
         const coneInst = new THREE.InstancedMesh(new THREE.ConeGeometry(2.6, 5.2, 12, 1, true), _lampConeMat, lamps.length);
 
         const haloC = document.createElement('canvas');
@@ -1806,48 +1419,21 @@ function buildOsmPropsInstances(root) {
     }
 
     // 3. Stations Tramway TAN (Quais granit + Abri Naolib vitré profilé + Plan rétro-éclairé + Banc bois)
-    if (tramStops.length > 0) {
-        const glassMat = new THREE.MeshStandardMaterial({ color: '#bae6fd', transparent: true, opacity: 0.34, roughness: 0.08, metalness: 0.65 });
-        const tanGreenMat = new THREE.MeshBasicMaterial({ color: '#10b981' });
-        const platformMat = new THREE.MeshStandardMaterial({ color: '#949ca8', roughness: 0.78 });
-        const tactileMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.6 });
-        const displayMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
-        [platformMat, tactileMat].forEach(m => setupMaterialForCsm(m));
-        tramStops.forEach(([sx, sz, facingYaw]) => {
-            const gy = sampleNantesMnt(sx, sz) + 0.06;
-            const st = new THREE.Group();
-            st.position.set(sx, gy, sz);
-            st.rotation.y = facingYaw;
-            const plat = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.34, 2.5), platformMat); plat.position.set(0, 0.16, 0);
-            const curb = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.36, 0.14), darkIronMat); curb.position.set(0, 0.17, 1.21);
-            const tactile = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.04, 0.22), tactileMat); tactile.position.set(0, 0.34, 1.04);
-            const roof = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.09, 2.0), darkIronMat); roof.position.set(-0.4, 2.78, -0.12);
-            const tanStrip = new THREE.Mesh(new THREE.BoxGeometry(6.64, 0.16, 0.10), tanGreenMat); tanStrip.position.set(-0.4, 2.78, 0.85);
-            const back = new THREE.Mesh(new THREE.BoxGeometry(6.1, 2.25, 0.05), glassMat); back.position.set(-0.4, 1.44, -0.94);
-            const sideInfo = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.25, 1.15), darkIronMat); sideInfo.position.set(-3.55, 1.44, -0.35);
-            const sideMap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.45, 0.88), displayMat); sideMap.position.set(-3.55, 1.55, -0.35);
-            const pM = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.48, 0.08), darkIronMat); pM.position.set(-0.4, 1.44, -0.94);
-            const pR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.48, 0.08), darkIronMat); pR.position.set(2.70, 1.44, -0.94);
-            const seat = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.07, 0.42), woodMat); seat.position.set(-0.4, 0.74, -0.56);
-            const totem = new THREE.Mesh(new THREE.BoxGeometry(0.42, 3.05, 0.20), darkIronMat); totem.position.set(4.2, 1.68, 0.25);
-            const totemTop = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.22), tanGreenMat); totemTop.position.set(4.2, 2.95, 0.25);
-            const totemDisp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.24), displayMat); totemDisp.position.set(4.2, 2.34, 0.25);
-            [plat, curb, tactile, roof, sideInfo, pM, pR, seat, totem].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
-            st.add(plat, curb, tactile, roof, tanStrip, back, sideInfo, sideMap, pM, pR, seat, totem, totemTop, totemDisp);
-            root.add(st);
-        });
-    }
+    buildTramStations(root, _manifest, getCityGroundHeight);
 
     // 3b. Tramway Overhead Catenary Masts & Contact Wires (LAC)
     if (tramCatenary.length > 0) {
-        const mastInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.08, 0.13, 5.7, 6), darkIronMat, tramCatenary.length);
-        const armInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.8, 0.09, 0.09), darkIronMat, tramCatenary.length);
+        const mastMat = new THREE.MeshStandardMaterial({ color: '#0b0d0e', roughness: 0.38, metalness: 0.45 });
+        setupMaterialForCsm(mastMat);
+        const mastInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.115, 0.135, 6.7, 14), mastMat, tramCatenary.length);
+        const armInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.035, 3.8, 8).rotateZ(Math.PI / 2), mastMat, tramCatenary.length);
+        const stayInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.014, 0.014, 1, 5).rotateZ(Math.PI / 2), mastMat, tramCatenary.length);
         tramCatenary.forEach(([cx, cz, yaw, isDbl], i) => {
             const gy = sampleNantesMnt(cx, cz) + 0.08;
             const armLen = isDbl ? 1.45 : 0.72;
             dummy.scale.set(1, 1, 1);
             dummy.rotation.set(0, yaw, 0);
-            dummy.position.set(cx, gy + 2.85, cz);
+            dummy.position.set(cx, gy + 3.35, cz);
             dummy.updateMatrix();
             mastInst.setMatrixAt(i, dummy.matrix);
 
@@ -1858,8 +1444,16 @@ function buildOsmPropsInstances(root) {
             dummy.position.set(cx + inwardX, gy + 5.25, cz + inwardZ);
             dummy.updateMatrix();
             armInst.setMatrixAt(i, dummy.matrix);
+            // hauban du bras jusqu'en tête de poteau
+            const span = armLen * 3.4;
+            dummy.rotation.set(0, yaw, Math.atan2(1.2, span), 'YXZ');
+            dummy.scale.set(Math.hypot(span, 1.2), 1, 1);
+            dummy.position.set(cx + inwardX * 0.62, gy + 5.88, cz + inwardZ * 0.62);
+            dummy.updateMatrix();
+            stayInst.setMatrixAt(i, dummy.matrix);
+            dummy.rotation.set(0, 0, 0);
         });
-        [mastInst, armInst].forEach(inst => {
+        [mastInst, armInst, stayInst].forEach(inst => {
             inst.instanceMatrix.needsUpdate = true;
             root.add(inst);
         });
@@ -2372,6 +1966,8 @@ function pumpTileLoadQueue() {
                         if (obj.isMesh) {
                             const name = obj.material && obj.material.name;
                             if (name && matLib[name]) obj.material = matLib[name];
+                            if (GROUND_MATS.has(name)) faceUp(obj.geometry);
+                            if (name === 'mat_park') obj.position.y -= 0.045; // les pelouses passent sous la voirie
                             if (name === 'mat_water') obj.name = 'NantesWaterSurface';
                             obj.receiveShadow = true;
                             obj.castShadow = (
@@ -2384,6 +1980,7 @@ function pumpTileLoadQueue() {
                                 name !== 'mat_tram_bed' &&
                                 name !== 'mat_tram'
                             );
+                            if (OLD_ROADS.has(name)) { obj.userData.oldRoad = true; obj.visible = !areStreetsReady(); }
                             setupMaterialForCsm(obj.material);
                         }
                     });
@@ -2407,6 +2004,25 @@ function pumpTileLoadQueue() {
         };
         loadAttempt(0);
     }
+}
+
+const GROUND_MATS = new Set(['mat_road', 'mat_road_cobble', 'mat_curb', 'mat_tram_bed', 'mat_tram', 'mat_park']);
+
+const OLD_ROADS = new Set(['mat_road', 'mat_road_cobble', 'mat_curb', 'mat_tram_bed', 'mat_tram']);
+function hideTileRoads() {
+    if (areStreetsReady() && _tileContainer) _tileContainer.traverse((o) => { if (o.userData.oldRoad) o.visible = false; });
+}
+
+/** Les rubans de voirie des GLB sont enroulés face au sol, donc invisibles d'en haut : on retourne ces triangles. */
+function faceUp(geo) {
+    const p = geo.attributes.position, idx = geo.index;
+    if (!p || !idx) return;
+    for (let i = 0; i < idx.count; i += 3) {
+        const a = idx.getX(i), b = idx.getX(i + 1), c = idx.getX(i + 2);
+        const ny = (p.getZ(b) - p.getZ(a)) * (p.getX(c) - p.getX(a)) - (p.getX(b) - p.getX(a)) * (p.getZ(c) - p.getZ(a));
+        if (ny < 0) { idx.setX(i + 1, c); idx.setX(i + 2, b); }
+    }
+    idx.needsUpdate = true;
 }
 
 function requestTileLod(rec, wantLod, distSq) {
@@ -2491,11 +2107,34 @@ function updateNearestStreetPointLights(playerPos, isNight, isGolden) {
             const { lx, lz } = closest[k];
             const gy = sampleNantesMnt(lx, lz);
             pl.position.set(lx, gy + 5.2, lz);
-            pl.intensity = intensity;
+            // Sol mouillé très lisse : le reflet spéculaire du point lumineux brûlerait
+            pl.intensity = intensity * (1 - 0.5 * _rainIntensity);
         } else {
             pl.intensity = 0;
         }
     }
+}
+
+/** Regroupe tout le décor immobile : ~1900 petits objets deviennent quelques dizaines de lots. */
+function optimizeStaticCity(root) {
+    let before = 0, after = 0;
+    const run = (g) => { const r = batchStaticMeshes(g); before += r.before; after += r.after; };
+    run(_monumentGroup);
+    const moving = [];
+    _monumentGroup.traverse((o) => { if (o.userData.dynamic) moving.push(o); });
+    moving.forEach(run);
+    root.children.slice().forEach((c) => {
+        if (c.name === 'NantesGrandPlazas') run(c);
+    });
+    const props = new THREE.Group();
+    props.name = 'NantesStaticProps';
+    root.children.slice().forEach((c) => {
+        if (c.isGroup && !c.name && !c.userData.dynamic) props.add(c);
+    });
+    root.add(props);
+    run(props);
+    registerAllInstanced(root);
+    window._cityBatchStats = { before, after };
 }
 
 export function buildCityWorld(scene) {
@@ -2536,6 +2175,15 @@ export function buildCityWorld(scene) {
             buildNantesMonuments(_monumentGroup, (x, z) => sampleNantesMnt(x, z));
             buildNantesPlazas(root, (x, z) => sampleNantesMnt(x, z));
             buildOsmPropsInstances(root);
+            optimizeStaticCity(root);
+            // Petit mobilier : son ombre ne se voit pas, mais coûte trois rendus par objet
+            root.children.forEach((o) => {
+                if (!o.isInstancedMesh || !o.castShadow || /^Tree_/.test(o.name)) return;
+                if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+                if (o.geometry.boundingSphere.radius < 0.75) o.castShadow = false;
+            });
+            loadNantesStreets(root, sampleNantesMnt, _terrainMat, getCityGroundHeight).then(hideTileRoads);
+            loadNantesFacades(root, getCityGroundHeight);
 
             _tileRecords.clear();
             for (const tm of (manifest.tiles || [])) {
@@ -2656,6 +2304,12 @@ export function updateCityEnvironment(tSec, playerPos) {
     if (_manifestLoaded && playerPos) {
         updateStreamingTiles(playerPos.x, playerPos.z);
         updateNearestStreetPointLights(playerPos, isNight, isGolden);
+        const cam = globalThis.camera ? globalThis.camera.position : playerPos;
+        updateInstancedLods(cam.x, cam.z, getQuality().dist);
+        updateNantesFacades(cam.x, cam.z, hr);
+        updateNantesStreets(cam.x, cam.z, _rainIntensity);
+        updateTramStations(hr, cam.x, cam.z);
+        updateNantesTrees(cam.x, cam.z, getQuality().dist);
     }
     tickNantesMonuments(tSec, playerPos, isNight, isGolden);
     tickNantesPlazas(tSec, isNight, isGolden);
@@ -2704,15 +2358,19 @@ export function updateCityEnvironment(tSec, playerPos) {
     if (globalThis.deskBiasLight) globalThis.deskBiasLight.intensity = 0;
     if (globalThis.windowBounceLight) globalThis.windowBounceLight.intensity = 0;
 
-    const emBoost = isNight ? 0.68 : (isGolden ? 0.34 : 0.05);
+    const dw = getDayWeights(hr);
+    const lampOn = Math.min(1, dw.night + dw.golden * 0.55 + _rainIntensity * 0.35);
+    const emBoost = 0.03 + dw.golden * 0.42 + dw.night * 0.95;
     for (let i = 0; i < _bldgEmissiveMats.length; i++) {
         _bldgEmissiveMats[i].emissiveIntensity = emBoost;
     }
+    // Ampoules en lumière HDR : seules les vraies sources débordent dans le bloom
+    for (let i = 0; i < _lampBulbMats.length; i++) _lampBulbMats[i].color.set(i ? '#ffcf80' : '#ffd48a').multiplyScalar(0.55 + lampOn * 3.6);
     if (_lampHaloMat) {
-        _lampHaloMat.opacity = isNight ? 0.44 : (isGolden ? 0.22 : 0.01);
+        _lampHaloMat.opacity = 0.40 * lampOn;
     }
     if (_lampConeMat) {
-        _lampConeMat.opacity = isNight ? 0.08 : (isGolden ? 0.04 : 0.0);
+        _lampConeMat.opacity = 0.26 * lampOn;
     }
     if (_morrisPosterMat) {
         _morrisPosterMat.emissiveIntensity = isNight ? 0.85 : (isGolden ? 0.45 : 0.08);

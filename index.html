@@ -10,6 +10,15 @@
         <meta name="mobile-web-app-capable" content="yes">
         <meta name="theme-color" content="#050505">
         <title>bounce_it</title>
+        <script>
+            // Tailwind réanalyse toute la page à chaque écriture de classe, même identique : on ignore celles qui ne changent rien.
+            (() => {
+                const P = DOMTokenList.prototype, add = P.add, remove = P.remove, toggle = P.toggle;
+                P.add = function (...t) { if (t.some((c) => !this.contains(c))) add.apply(this, t); };
+                P.remove = function (...t) { if (t.some((c) => this.contains(c))) remove.apply(this, t); };
+                P.toggle = function (c, force) { return force === undefined ? toggle.call(this, c) : (this.contains(c) === !!force ? !!force : toggle.call(this, c, force)); };
+            })();
+        </script>
         <script src="https://cdn.tailwindcss.com"></script>
         <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@100..900&display=swap" rel="stylesheet">
         <link rel="stylesheet" href="./css/base.css">
@@ -536,6 +545,10 @@
                         <input type="range" id="sfx-volume-slider" min="0" max="1" step="0.01" value="0.5" class="w-full accent-[var(--accent)] cursor-pointer">
                         <span id="sfx-volume-value" class="font-retro text-xs text-white">50%</span>
                     </div>
+                    <div class="flex flex-col items-start gap-2 w-full">
+                        <span class="font-retro text-sm text-[var(--text-muted)] uppercase tracking-widest">Qualité graphique</span>
+                        <div class="flex gap-2 w-full" role="group" aria-label="Qualité graphique"><button type="button" data-gfx-quality="auto" onclick="setGraphicsQuality('auto')" class="btn-minimal flex-1 py-2 text-[10px] rounded-lg font-retro">Auto</button><button type="button" data-gfx-quality="low" onclick="setGraphicsQuality('low')" class="btn-minimal flex-1 py-2 text-[10px] rounded-lg font-retro">Bas</button><button type="button" data-gfx-quality="medium" onclick="setGraphicsQuality('medium')" class="btn-minimal flex-1 py-2 text-[10px] rounded-lg font-retro">Moyen</button><button type="button" data-gfx-quality="high" onclick="setGraphicsQuality('high')" class="btn-minimal flex-1 py-2 text-[10px] rounded-lg font-retro">Élevé</button><button type="button" data-gfx-quality="ultra" onclick="setGraphicsQuality('ultra')" class="btn-minimal flex-1 py-2 text-[10px] rounded-lg font-retro">Ultra</button></div>
+                    </div>
                     <div class="border-t border-white/10 pt-4 flex flex-col gap-3 w-full mt-2">
                         <button onclick="closeAudioSettings(); window.openAvatarVariantModal && window.openAvatarVariantModal();" class="w-full py-3 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 text-amber-200 text-[10px] md:text-xs font-bold uppercase tracking-widest font-retro cursor-pointer transition-all">👕 Changer de Style / Garde-Robe</button>
                         <div class="flex gap-4 w-full">
@@ -647,6 +660,7 @@
                     <div class="w-full mb-4 stagger-in" style="animation-delay: 0.22s;">
                         <div class="flex items-center justify-between mb-1.5">
                             <label class="text-[10px] font-mono text-slate-300/80 uppercase tracking-[0.22em]">Personnage</label>
+                            <div class="flex gap-1" role="group" aria-label="Homme ou femme"><button type="button" data-avatar-gender="m" onclick="setAvatarGender('m')" class="px-2.5 py-1 rounded-lg border border-white/15 bg-white/5 text-[9.5px] font-mono uppercase tracking-wider text-slate-300 hover:text-white transition-all cursor-pointer">Homme</button><button type="button" data-avatar-gender="f" onclick="setAvatarGender('f')" class="px-2.5 py-1 rounded-lg border border-white/15 bg-white/5 text-[9.5px] font-mono uppercase tracking-wider text-slate-300 hover:text-white transition-all cursor-pointer">Femme</button></div>
                             <span id="login-avatar-tier-badge" class="text-[9.5px] font-mono text-amber-300/90 uppercase tracking-widest">Niv.1 · Street_MC</span>
                         </div>
                         <div id="login-tier-track" class="grid grid-cols-4 gap-1.5 mb-2"></div>
@@ -2157,6 +2171,7 @@
                     </div>
                     <button type="button" onclick="window.closeAvatarVariantModal && window.closeAvatarVariantModal()" class="shrink-0 w-8 h-8 rounded-lg bg-white/5 hover:bg-white/15 border border-white/15 text-gray-300 hover:text-white font-mono text-xs flex items-center justify-center cursor-pointer transition-colors">✕</button>
                 </div>
+                <div class="flex gap-1.5 mb-3" role="group" aria-label="Homme ou femme"><button type="button" data-avatar-gender="m" onclick="setAvatarGender('m')" class="px-2.5 py-1 rounded-lg border border-white/15 bg-white/5 text-[9.5px] font-mono uppercase tracking-wider text-slate-300 hover:text-white transition-all cursor-pointer">Homme</button><button type="button" data-avatar-gender="f" onclick="setAvatarGender('f')" class="px-2.5 py-1 rounded-lg border border-white/15 bg-white/5 text-[9.5px] font-mono uppercase tracking-wider text-slate-300 hover:text-white transition-all cursor-pointer">Femme</button></div>
                 <div id="av-modal-tier-tabs" class="grid grid-cols-4 gap-2 mb-4"></div>
                 <div id="av-variant-cards" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4"></div>
                 <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-white/10">

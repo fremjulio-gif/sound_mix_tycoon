@@ -1,5 +1,11 @@
 import { THREE } from '../core/libs.js';
-import { CITY_BOUNDS, getCityColliders, getCityGroundHeight, isPointInWater } from './city-world.js';
+import { CITY_BOUNDS, getCityColliders, getCityGroundHeight, getCityWeatherState, isPointInWater } from './city-world.js';
+import { makeBeamMaterial } from '../core/cine-pipeline.js';
+import { applyShake, emit, shake, tickJuice, tickParticles } from '../core/juice.js';
+import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
+import { buildCarBody, buildCarGlass, buildCarRoof, buildWheel } from './car-geometry.js';
+import { pushOutOfParked } from './vehicles.js';
+import { getRenderDpr } from '../core/quality.js';
 import { constrainToBridgeDeck } from './nantes-monuments.js';
 
 export const VEHICLE_ORDER = ['foot', 'scooter', 'bike', 'car'];
@@ -89,6 +95,8 @@ let _camOrbitYaw = 0;
 let _dragOrbitPtr = null;
 let _dragLastX = 0;
 let _lastFrameMs = 0;
+let _carHeadMat = null;
+const _feel = { slip: 0, roll: 0, pitch: 0, lean: 0, prevSpeed: 0, blocked: false, acc: 0 };
 let _listenersBound = false;
 
 export function clearCityKeys() {
@@ -202,45 +210,40 @@ function buildVehicleRigs(root) {
 
     // 3. SUPERCAR COUPE 42E RIG
     const car = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: '#111520', roughness: 0.2, metalness: 0.88 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: '#0b172a', roughness: 0.08, metalness: 0.65, transparent: true, opacity: 0.72 });
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.52, 4.15), bodyMat);
-    chassis.position.set(0, 0.50, 0);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.48, 1.85), glassMat);
-    cabin.position.set(0, 0.96, -0.15);
+    const bodyMat = new THREE.MeshPhysicalMaterial({ color: '#141a2b', roughness: 0.34, metalness: 0.7, clearcoat: 1, clearcoatRoughness: 0.06 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: '#0b172a', roughness: 0.08, metalness: 0.65, transparent: true, opacity: 0.82 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.4, metalness: 0.45 });
+    [bodyMat, glassMat, wheelMat].forEach((m) => setupMaterialForCsm(m));
+    const chassis = new THREE.Mesh(buildCarBody('coupe'), bodyMat);
+    const cabin = new THREE.Mesh(buildCarGlass('coupe'), glassMat);
+    const roof = new THREE.Mesh(buildCarRoof('coupe'), bodyMat);
     const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.06, 0.34), bodyMat);
-    spoiler.position.set(0, 0.92, -1.92);
-    const underNeon = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.04, 3.85), neonGold);
-    underNeon.position.set(0, 0.22, 0);
+    spoiler.position.set(0, 1.02, -1.98);
+    const spoilerLegs = [-0.62, 0.62].map((x) => { const l = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.16), bodyMat); l.position.set(x, 0.92, -1.95); return l; });
+    const underNeon = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.03, 1.7), neonGold);
+    underNeon.position.set(0, 0.15, 0);
 
     // Headlights (+Z front) & Brake lights (-Z rear)
-    const headMat = new THREE.MeshBasicMaterial({ color: '#f0f9ff' });
-    const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.10, 0.06), headMat); hlL.position.set(-0.68, 0.54, 2.08);
-    const hlR = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.10, 0.06), headMat); hlR.position.set(0.68, 0.54, 2.08);
+    const headMat = _carHeadMat = new THREE.MeshBasicMaterial({ color: '#f0f9ff' });
+    const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.10, 0.06), headMat); hlL.position.set(-0.60, 0.52, 1.99); hlL.rotation.y = -0.35;
+    const hlR = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.10, 0.06), headMat); hlR.position.set(0.60, 0.52, 1.99); hlR.rotation.y = 0.35;
     _carBrakeMat = new THREE.MeshBasicMaterial({ color: '#e11d48' });
-    const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.06), _carBrakeMat); tlL.position.set(-0.62, 0.58, -2.08);
-    const tlR = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.06), _carBrakeMat); tlR.position.set(0.62, 0.58, -2.08);
+    const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.06), _carBrakeMat); tlL.position.set(-0.54, 0.68, -2.13);
+    const tlR = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.06), _carBrakeMat); tlR.position.set(0.54, 0.68, -2.13);
 
-    const wCarGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 16);
-    wCarGeo.rotateZ(Math.PI / 2);
-    [[-0.92, 0.34, 1.32], [0.92, 0.34, 1.32], [-0.92, 0.34, -1.32], [0.92, 0.34, -1.32]].forEach(([wx, wy, wz]) => {
-        const w = new THREE.Mesh(wCarGeo, tireMat);
+    const wCarGeo = buildWheel(0.34, 0.26, 7);
+    [[-0.84, 0.34, 1.34], [0.84, 0.34, 1.34], [-0.86, 0.34, -1.34], [0.86, 0.34, -1.34]].forEach(([wx, wy, wz]) => {
+        const w = new THREE.Mesh(wCarGeo, wheelMat);
         w.position.set(wx, wy, wz);
         _spinWheels.push(w);
         car.add(w);
     });
-    car.add(chassis, cabin, spoiler, underNeon, hlL, hlR, tlL, tlR);
+    [chassis, cabin, roof, spoiler].forEach((m) => { m.castShadow = true; m.receiveShadow = true; });
+    car.add(chassis, cabin, roof, spoiler, ...spoilerLegs, underNeon, hlL, hlR, tlL, tlR);
 
     // Dynamic vehicle headlights & additive road projection cone (+Z forward)
-    _headlightConeMat = new THREE.MeshBasicMaterial({
-        color: '#fef9c3',
-        transparent: true,
-        opacity: 0.11,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide
-    });
-    const beamGeo = new THREE.ConeGeometry(1.45, 13.0, 12, 1, true);
+    _headlightConeMat = makeBeamMaterial('#fff0c4', 0);
+    const beamGeo = new THREE.ConeGeometry(1.45, 13.0, 24, 1, true);
     beamGeo.translate(0, -6.5, 0);
     beamGeo.rotateX(-Math.PI * 0.485);
     const beamL = new THREE.Mesh(beamGeo, _headlightConeMat);
@@ -266,11 +269,13 @@ function syncCityAvatarAppearance() {
     const styleIdx = (typeof globalThis.getModelIndexForTier === 'function')
         ? globalThis.getModelIndexForTier(tier)
         : (Number(st.activeCharacter) || 2);
-    const sig = `${styleIdx}:${tier}:${variant}`;
+    const sig = `${styleIdx}:${tier}:${variant}:${globalThis.getAvatarGender ? globalThis.getAvatarGender(tier) : ''}`;
     if (_avatarSignature === sig && _avatarMesh) return;
 
     if (_avatarMesh) _avatarHolder.remove(_avatarMesh);
     _avatarMesh = globalThis.createAvatarGroup(styleIdx, tier, variant);
+    const hero = _avatarMesh.userData.hero;
+    if (hero) { _avatarMesh.scale.setScalar(hero.realScale); _avatarMesh.traverse((o) => { if (o.isMesh) setupMaterialForCsm(o.material); }); }
     _avatarHolder.add(_avatarMesh);
     _avatarSignature = sig;
 }
@@ -281,8 +286,9 @@ function updateMountedRigVisibility() {
     if (_rigs.bike) _rigs.bike.visible = (m === 'bike');
     if (_rigs.car) _rigs.car.visible = (m === 'car');
     if (_avatarHolder) {
+        _avatarHolder.visible = m !== 'car'; // vitres teintées : sinon la tête traverse le toit
         if (m === 'car') _avatarHolder.position.set(0, -0.05, -0.15);
-        else if (m === 'bike') _avatarHolder.position.set(0, 0.24, -0.04);
+        else if (m === 'bike') _avatarHolder.position.set(0, _avatarMesh?.userData.hero ? 0.42 : 0.24, _avatarMesh?.userData.hero ? -0.22 : -0.04);
         else if (m === 'scooter') _avatarHolder.position.set(0, 0.16, -0.06);
         else _avatarHolder.position.set(0, 0, 0);
     }
@@ -404,6 +410,9 @@ function resolveColliders(nx, nz, radius, prevX = nx, prevZ = nz) {
     const brClamped = constrainToBridgeDeck(x, z, radius);
     x = brClamped.x;
     z = brClamped.z;
+
+    const parked = pushOutOfParked(x, z, radius * 0.8);
+    if (parked) { x = parked.x; z = parked.z; }
 
     if (isPointInWater(x, z)) {
         if (!isPointInWater(x, prevZ)) {
@@ -527,6 +536,7 @@ function bindCityControlsOnce() {
 
 export function initCityLocomotion(cityRootGroup) {
     if (_playerGroup) return;
+    window.addEventListener('avatar-models-changed', () => { _avatarSignature = ''; if (window.activeStudioLocation === 'city') syncCityAvatarAppearance(); });
     _playerGroup = new THREE.Group();
     _playerGroup.name = 'CityPlayerRig';
     _avatarHolder = new THREE.Group();
@@ -588,6 +598,42 @@ export function onExitCity() {
     }
 }
 
+/** Sensations de conduite : roulis, tangage, dérive visuelle, fumée, embruns, étincelles. */
+function tickDrivingFeel(dt, spec, steer, throttle, boosting, hit) {
+    const f = _feel, foot = _pose.vehicle === 'foot', isCar = _pose.vehicle === 'car';
+    const sp = Math.abs(_pose.speed), frac = Math.min(1, sp / spec.maxSpeed), ease = (r) => 1 - Math.exp(-r * dt);
+    const accel = (_pose.speed - f.prevSpeed) / Math.max(dt, 0.004);
+    f.prevSpeed = _pose.speed;
+    f.roll += ((foot ? 0 : steer * frac * (isCar ? 0.045 : -0.30)) - f.roll) * ease(7);
+    f.pitch += ((foot ? 0 : THREE.MathUtils.clamp(-accel * 0.0011, -0.035, 0.045)) - f.pitch) * ease(6);
+    f.slip += ((isCar ? steer * frac * frac * 0.24 : 0) - f.slip) * ease(4.5);
+    f.lean += ((foot ? 0 : -steer * frac * 0.028) - f.lean) * ease(4);
+    for (const n of [_rigs.car, _rigs.bike, _rigs.scooter, _avatarHolder]) if (n) n.rotation.set(f.pitch, f.slip, f.roll);
+
+    const jdt = tickJuice(foot ? 0 : Math.max(0, frac - 0.45) * (boosting ? 1.7 : 0.9));
+    if (hit) shake(0.35 + hit * 0.6);
+    const root = _playerGroup?.parent;
+    if (!root || window._teaserActive) return;
+    const w = getCityWeatherState(), d = getDayWeights(w.hour), lum = 0.07 + d.golden * 0.30 + d.day * 0.48;
+    const sx = Math.sin(_pose.yaw + f.slip), cz = Math.cos(_pose.yaw + f.slip), vx = Math.sin(_pose.yaw) * _pose.speed, vz = Math.cos(_pose.yaw) * _pose.speed;
+    const rnd = (a) => (Math.random() - 0.5) * a;
+    const at = (side, back, up, o) => emit(root, _pose.x - sx * back + cz * side, _pose.y + up, _pose.z - cz * back - sx * side, o);
+    if (hit) for (let i = 0; i < 10 + hit * 26; i++) at(rnd(1.4), -2 * Math.sign(_pose.speed || 1), 0.45, { vx: rnd(9), vy: 1.5 + Math.random() * 4, vz: rnd(9), life: 0.3 + Math.random() * 0.4, size: 0.07, grow: -0.05, col: [6, 3, 0.9], a: 1, glow: true, grav: 11, drag: 0.6 });
+    f.acc = Math.min(4, f.acc + jdt * 60);
+    while (f.acc >= 1) {
+        f.acc -= 1;
+        if (foot || sp < 3) continue;
+        const wet = w.rain > 0.3;
+        const slide = isCar && (Math.abs(f.slip) > 0.09 || (throttle > 0.5 && sp < 9) || (throttle < 0 && _pose.speed > 8));
+        for (const s of isCar ? [-0.84, 0.84] : [0]) {
+            if (wet) at(s, isCar ? 1.7 : 0.6, 0.16, { vx: vx * 0.35 + rnd(1.6), vy: 0.8 + frac * 1.9, vz: vz * 0.35 + rnd(1.6), life: 0.5, size: 0.18, grow: 2.3, col: [lum * 0.95 + 0.05, lum + 0.05, lum * 1.05 + 0.06], a: 0.20 + frac * 0.22, grav: 2.4 });
+            else if (slide) at(s, 1.6, 0.15, { vx: vx * 0.12 + rnd(1.2), vy: 0.5 + Math.random() * 0.5, vz: vz * 0.12 + rnd(1.2), life: 1.0, size: 0.35, grow: 2.4, col: [lum * (1 + d.golden * 0.35), lum * 0.98, lum * (0.96 - d.golden * 0.2)], a: 0.26 });
+        }
+        if (boosting && isCar) for (const s of [-0.38, 0.38]) at(s, 2.2, 0.32, { vx: vx * 0.82, vy: 0.1, vz: vz * 0.82, life: 0.13, size: 0.26, grow: -1.2, col: Math.random() > 0.4 ? [1.2, 2.4, 6] : [6, 2.6, 0.8], a: 0.9, glow: true, drag: 0.5 });
+    }
+    tickParticles(jdt, globalThis.camera, window.innerHeight * getRenderDpr(globalThis.renderer?.getPixelRatio?.() || 1));
+}
+
 export function tickCityLocomotion(tSec) {
     const now = performance.now();
     const dt = _lastFrameMs ? Math.min(0.05, Math.max(0.004, (now - _lastFrameMs) / 1000)) : 0.016;
@@ -635,6 +681,12 @@ export function tickCityLocomotion(tSec) {
     const nextX = _pose.x + Math.sin(_pose.yaw) * _pose.speed * dt;
     const nextZ = _pose.z + Math.cos(_pose.yaw) * _pose.speed * dt;
     const safe = resolveColliders(nextX, nextZ, spec.radius, _pose.x, _pose.z);
+    // Choc franc : la vitesse tombe d'un coup au lieu de patiner contre le mur
+    const wanted = Math.abs(_pose.speed) * dt;
+    const done = wanted > 0.02 ? Math.hypot(safe.x - _pose.x, safe.z - _pose.z) / wanted : 1;
+    const hit = done < 0.55 && Math.abs(_pose.speed) > 6 && !_feel.blocked ? Math.min(1, Math.abs(_pose.speed) / 34) : 0;
+    _feel.blocked = done < 0.55;
+    if (hit) _pose.speed *= 0.3;
     _pose.x = safe.x;
     _pose.z = safe.z;
     const targetGroundY = getCityGroundHeight(_pose.x, _pose.z);
@@ -644,9 +696,20 @@ export function tickCityLocomotion(tSec) {
         _playerGroup.position.set(_pose.x, _pose.y, _pose.z);
         _playerGroup.rotation.y = _pose.yaw;
     }
+    const boosting = boostMult > 1.05;
+    tickDrivingFeel(dt, spec, steer, throttle, boosting, hit);
 
     // Subtle procedural animation on avatar & wheels
-    if (_avatarMesh) {
+    const hero = _avatarMesh && _avatarMesh.userData.hero;
+    if (hero) {
+        const v = Math.abs(_pose.speed), c = hero.clips;
+        if (_pose.vehicle === 'foot') {
+            if (v < 0.35) hero.play('idle');
+            else if (v < 2.4 || !c.run) hero.play('walk', Math.min(2.2, v / c.walk.speed) * Math.sign(_pose.speed || 1));
+            else hero.play('run', Math.min(1.9, v / c.run.speed));
+        } else hero.play(_pose.vehicle === 'scooter' ? 'idle' : 'sit', _pose.vehicle === 'scooter' ? 0.4 : 0.2);
+        hero.look(steer * 0.28, 0);
+    } else if (_avatarMesh) {
         if (_pose.vehicle === 'foot' && Math.abs(_pose.speed) > 0.4) {
             _avatarMesh.position.y = Math.abs(Math.sin(tSec * 14)) * 0.06;
             _avatarMesh.rotation.z = Math.sin(tSec * 7) * 0.035;
@@ -661,15 +724,15 @@ export function tickCityLocomotion(tSec) {
         _spinWheels[i].rotation.x += wheelSpin;
     }
     if (_carBrakeMat) {
-        _carBrakeMat.color.set((throttle < 0 || (_keys.back && canDrive)) ? '#ff1f5a' : '#881337');
+        _carBrakeMat.color.set((throttle < 0 || (_keys.back && canDrive)) ? '#ff1f3a' : '#881322').multiplyScalar((throttle < 0 || (_keys.back && canDrive)) ? 3.6 : 1 + (1 - getDayWeights(getCityWeatherState().hour).day) * 1.1);
     }
     if (_headlightPoint && _headlightConeMat) {
-        const tM = (typeof globalThis.state === 'object' && globalThis.state && typeof globalThis.state.timeMins === 'number')
-            ? globalThis.state.timeMins : 1080;
-        const hrNow = (((tM % 1440) + 1440) % 1440) / 60;
+        const hrNow = getCityWeatherState().hour;
+        const lit = 1 - getDayWeights(hrNow).day;
+        if (_carHeadMat) _carHeadMat.color.set('#eaf4ff').multiplyScalar(0.9 + lit * 4.5);
         const lightsOn = (_pose.vehicle !== 'foot') && (hrNow >= 17.0 || hrNow < 7.5);
-        _headlightPoint.intensity = lightsOn ? (hrNow >= 20.0 || hrNow < 6.5 ? 26 : 14) : 0;
-        _headlightConeMat.opacity = lightsOn && _pose.vehicle === 'car' ? (hrNow >= 20.0 || hrNow < 6.5 ? 0.11 : 0.05) : 0;
+        _headlightPoint.intensity = lightsOn ? (hrNow >= 20.0 || hrNow < 6.5 ? 26 : 14) * (1 - 0.55 * getCityWeatherState().rain) : 0;
+        _headlightConeMat.opacity = lightsOn && _pose.vehicle === 'car' ? (hrNow >= 20.0 || hrNow < 6.5 ? 0.42 : 0.16) : 0;
     }
 
     // Chase Camera Smooth Follow (yielded cleanly during scripted POV captures)
@@ -690,8 +753,10 @@ export function tickCityLocomotion(tSec) {
         const lookX = _pose.x + Math.sin(_pose.yaw) * 2.2;
         const lookZ = _pose.z + Math.cos(_pose.yaw) * 2.2;
         cam.lookAt(lookX, _pose.y + 1.35, lookZ);
+        cam.rotateZ(_feel.lean);
+        applyShake(cam, _pose.vehicle === 'foot' ? 0 : speedFrac * speedFrac * (boosting ? 0.16 : 0.07));
 
-        const targetFov = spec.fov + (boostMult > 1.05 ? 5.5 : 0);
+        const targetFov = spec.fov + (_pose.vehicle === 'foot' ? 0 : speedFrac * speedFrac * 6) + (boosting ? 5.5 : 0);
         if (Math.abs(cam.fov - targetFov) > 0.15) {
             cam.fov += (targetFov - cam.fov) * smooth;
             cam.updateProjectionMatrix();

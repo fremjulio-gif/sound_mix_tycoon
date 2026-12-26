@@ -2052,6 +2052,14 @@ function initBedroomScene() {
             });
 
             // --- UPGRADE MATÉRIAUX EXISTANTS VERS PHOTORÉALISME LUMINEUX ---
+            // Parquet à chevrons scanné (Poly Haven, CC0) pour la chambre du palier 3 ; le chêne dessiné sert d'attente
+            const scanTl = new THREE.TextureLoader();
+            Promise.all(['parquet', 'parquet_n', 'parquet_r'].map((n) => scanTl.loadAsync(`./assets/textures/${n}.webp`))).then(([d, n, r]) => {
+                for (const t of [d, n, r]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3); t.anisotropy = 12; }
+                d.colorSpace = THREE.SRGBColorSpace;
+                const drawn = oakTex.map; window._parquetScan = { map: d, normalMap: n, roughnessMap: r };
+                if (floorMat.map === drawn && (window.currentRoomVisualTier || 3) >= 3) Object.assign(floorMat, window._parquetScan, { needsUpdate: true });
+            }).catch(() => {});
             floorMat.map = oakTex.map;
             floorMat.bumpMap = null;
             floorMat.normalMap = oakTex.normalMap;
@@ -2499,7 +2507,13 @@ function initBedroomScene() {
                 uNight: { value: 0.0 },
                 uStorm: { value: 0.0 },
                 uLightning: { value: 0.0 },
-                uTime: { value: 0.0 }
+                uTime: { value: 0.0 },
+                // Ville uniquement : vraie direction du soleil + disque HDR (0 = ciel d'intérieur inchangé)
+                uCitySky: { value: 0.0 },
+                uSunDir3: { value: new THREE.Vector3(1, 0.4, 0.18) },
+                uSunDisc: { value: 0.0 },
+                // 1 = rendu via le pipeline HDR en intérieur : convertit les couleurs écran en lumière
+                uDisplayRef: { value: 0.0 }
             };
             window.exteriorSkyUniforms = skyUniforms;
             const skyShaderMat = new THREE.ShaderMaterial({
@@ -2523,6 +2537,10 @@ function initBedroomScene() {
                     uniform float uStorm;
                     uniform float uLightning;
                     uniform float uTime;
+                    uniform float uCitySky;
+                    uniform vec3 uSunDir3;
+                    uniform float uSunDisc;
+                    uniform float uDisplayRef;
                     varying vec3 vDir;
 
                     float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
@@ -2551,7 +2569,7 @@ function initBedroomScene() {
                         vec2 skyUv = vec2(az / 3.14159 * 0.5 + 0.5, elev * 0.5 + 0.5);
 
                         // Sun/Moon Mie Halo in Eastern sky
-                        vec3 sunDir = normalize(vec3(1.0, (uSunPos.y - 0.32) * 1.1, 0.18));
+                        vec3 sunDir = uCitySky > 0.5 ? normalize(uSunDir3) : normalize(vec3(1.0, (uSunPos.y - 0.32) * 1.1, 0.18));
                         float sunDot = max(dot(d, sunDir), 0.0);
                         float halo = (pow(sunDot, 12.0) * 0.55 + pow(sunDot, 160.0) * 1.1) * (1.0 - uStorm * 0.85);
                         col += uSunColor * halo;
@@ -2562,7 +2580,17 @@ function initBedroomScene() {
                         float thresh = mix(0.46, 0.28, uStorm);
                         float cloudMask = smoothstep(thresh, 0.78, cl) * smoothstep(-0.02, 0.22, elev) * smoothstep(0.95, 0.38, elev);
                         vec3 cloudCol = mix(mix(vec3(0.97, 0.98, 1.0), uSunColor, 0.32), vec3(0.13, 0.16, 0.24), max(uNight, uStorm * 0.75));
+                        if (uCitySky > 0.5 && cloudMask > 0.01) {
+                            // Volume : la densité vers le soleil assombrit le ventre du nuage, les bords fins s'embrasent
+                            vec2 toSun = normalize(sunDir.xz - d.xz + vec2(1e-3)) * 0.34;
+                            float dens = fbm(cloudUv * 2.1 + 7.3) * 0.35 + cl * 0.65;
+                            float occ = smoothstep(0.30, 0.80, fbm(cloudUv + toSun) * 0.7 + dens * 0.3);
+                            float rim = pow(sunDot, 5.0) * (1.0 - cloudMask) * (1.0 - uStorm);
+                            vec3 lit = mix(cloudCol * 1.10, mix(hor, zen, 0.45) * 0.80, occ * 0.72);
+                            cloudCol = lit + uSunColor * rim * 0.85 * (1.0 - uNight * 0.7);
+                        }
                         col = mix(col, cloudCol, cloudMask * mix(0.62, 0.88, uStorm));
+                        col += uSunColor * uSunDisc * smoothstep(0.99955, 0.99985, dot(d, sunDir)) * 22.0 * (1.0 - cloudMask * 0.9);
 
                         // Distant lightning flash illuminating storm clouds
                         if (uLightning > 0.01) {
@@ -2592,6 +2620,7 @@ function initBedroomScene() {
                             col = mix(col, groundHaze, smoothstep(-0.02, -0.35, elev));
                         }
 
+                        if (uDisplayRef > 0.5) col = pow(max(col, 0.0), vec3(2.2)) * 1.15;
                         gl_FragColor = vec4(col, 1.0);
                     }
                 `
@@ -4790,8 +4819,9 @@ function initBedroomScene() {
                     window.roomTierLightMult = 0.93;
                     window.ceilingFixtureMat = window.tier2FixtureMat;
                 } else {
-                    floorMat.map = oakTex.map; floorMat.normalMap = oakTex.normalMap; floorMat.normalScale.set(0.85, 0.85);
-                    floorMat.roughnessMap = oakTex.roughnessMap; floorMat.color.set('#ffffff'); floorMat.roughness = 0.42; floorMat.envMapIntensity = 0.72;
+                    const parquet = window._parquetScan || oakTex;
+                    floorMat.map = parquet.map; floorMat.normalMap = parquet.normalMap; floorMat.normalScale.set(0.85, 0.85);
+                    floorMat.roughnessMap = parquet.roughnessMap; floorMat.color.set('#ffffff'); floorMat.roughness = 0.42; floorMat.envMapIntensity = 0.72;
                     wallMat.map = wallTex.map; wallMat.normalMap = wallTex.normalMap; wallMat.normalScale.set(0.42, 0.42);
                     wallMat.color.set('#f5f1ea'); wallMat.roughness = 0.88;
                     ceilingMat.map = ceilTex.map; ceilingMat.color.set('#f8f6f2'); ceilingMat.emissive.set('#2c2b28'); ceilingMat.emissiveIntensity = 0.42;

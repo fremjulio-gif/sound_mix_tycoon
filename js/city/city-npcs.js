@@ -1,6 +1,11 @@
 import { THREE } from '../core/libs.js';
 import { getCityGroundHeight, getCityLandmarks, getCityWeatherState } from './city-world.js';
-import { setupMaterialForCsm } from './city-postfx.js';
+import { TRAM_LENGTH, buildTram, projectStops, setTramLight, tickTram, updateTramAudio, updateTramDetail } from './tram.js';
+import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
+import { batchStaticMeshes } from './city-batch.js';
+import { isCrowdReady, loadCrowd, tickCrowd } from './crowd.js';
+import { loadVehicles, tickVehicles } from './vehicles.js';
+import { buildAxle, buildCarBody, buildCarGlass, buildCarRoof } from './car-geometry.js';
 
 const PED_COUNT = 160;
 const CAR_COUNT = 26;
@@ -9,6 +14,7 @@ const BIKE_COUNT = 12;
 const GULL_COUNT = 24;
 
 let _npcRoot = null;
+let _lastNpcMs = 0;
 let _pedData = [];
 let _carData = [];
 let _busData = [];
@@ -16,6 +22,8 @@ let _bikeData = [];
 let _tramUnits = [];
 let _pedMeshes = null;
 let _carMeshes = null;
+let _carLightMats = null;
+let _vehiclesOn = false;
 let _busMeshes = null;
 let _bikeMeshes = null;
 let _boatUnits = [];
@@ -166,6 +174,7 @@ function buildPedestrians(root) {
         root.add(inst);
     });
 
+    loadCrowd(root, getCityGroundHeight, hubs).then((ok) => { if (ok) Object.values(_pedMeshes).forEach((m) => { m.visible = false; }); });
     _pedMeshes = { shadowInst, torsoInst, headInst, hairInst, legLInst, legRInst, armLInst, armRInst };
 }
 
@@ -202,14 +211,16 @@ function buildTraffic(root) {
         '#7f1d1d', '#334155', '#065f46', '#4b5563'
     ].map(h => new THREE.Color(h));
 
-    const chassisGeo = new THREE.BoxGeometry(1.85, 0.58, 4.15);
-    const cabinGeo = new THREE.BoxGeometry(1.62, 0.50, 2.15);
-    const axleGeo = new THREE.BoxGeometry(1.94, 0.36, 0.68);
-    const lightGeo = new THREE.BoxGeometry(0.32, 0.12, 0.08);
+    const chassisGeo = buildCarBody('sedan', 0.45);
+    const roofGeo = buildCarRoof('sedan', 0.45);
+    const cabinGeo = buildCarGlass('sedan', 0.94);
+    cabinGeo.translate(0, 0, 0.12);
+    const axleGeo = buildAxle(0.79, 0.22);
+    const lightGeo = new THREE.BoxGeometry(0.34, 0.08, 0.16);
 
     const chassisMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.25, metalness: 0.65 });
     const cabinMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.12, metalness: 0.82 });
-    const tireMat = new THREE.MeshStandardMaterial({ color: '#090b10', roughness: 0.88 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.55, metalness: 0.25 });
     [chassisMat, cabinMat, tireMat].forEach(m => setupMaterialForCsm(m));
     const headMat = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
     const tailMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
@@ -217,10 +228,13 @@ function buildTraffic(root) {
     const chassisInst = new THREE.InstancedMesh(chassisGeo, chassisMat, CAR_COUNT);
     const cabinInst = new THREE.InstancedMesh(cabinGeo, cabinMat, CAR_COUNT);
     const axleInst = new THREE.InstancedMesh(axleGeo, tireMat, CAR_COUNT * 2);
+    const roofInst = new THREE.InstancedMesh(roofGeo, chassisMat, CAR_COUNT);
+    roofInst.instanceMatrix = chassisInst.instanceMatrix; // même pose et même peinture que la caisse
+    _carLightMats = { headMat, tailMat };
     const headInst = new THREE.InstancedMesh(lightGeo, headMat, CAR_COUNT * 2);
     const tailInst = new THREE.InstancedMesh(lightGeo, tailMat, CAR_COUNT * 2);
 
-    [chassisInst, cabinInst, axleInst, headInst, tailInst].forEach(inst => {
+    [chassisInst, roofInst, cabinInst, axleInst, headInst, tailInst].forEach(inst => {
         inst.frustumCulled = false;
         inst.castShadow = inst === chassisInst || inst === cabinInst;
         inst.receiveShadow = true;
@@ -255,12 +269,13 @@ function buildTraffic(root) {
     }
 
     if (chassisInst.instanceColor) chassisInst.instanceColor.needsUpdate = true;
-    [chassisInst, cabinInst, axleInst, headInst, tailInst].forEach(inst => {
+    roofInst.instanceColor = chassisInst.instanceColor;
+    [chassisInst, roofInst, cabinInst, axleInst, headInst, tailInst].forEach(inst => {
         inst.instanceMatrix.needsUpdate = true;
         root.add(inst);
     });
 
-    _carMeshes = { chassisInst, cabinInst, axleInst, headInst, tailInst };
+    _carMeshes = { chassisInst, roofInst, cabinInst, axleInst, headInst, tailInst };
 
     // Naolib Chronobus City Buses (emerald + white Nantes transit livery)
     const busBodyMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.28, metalness: 0.3 });
@@ -314,7 +329,7 @@ function buildLoireRiverLife(root) {
         bg.add(hull, deck);
         bg.position.set(bx, 0.05, bz);
         bg.rotation.y = yaw;
-        bg.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        bg.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
         root.add(bg);
         _boatUnits.push({ grp: bg, phase: i * 1.1 });
     });
@@ -331,7 +346,7 @@ function buildLoireRiverLife(root) {
         const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.0, 10.5), cabinWhite); cabin.position.y = 2.1;
         const band = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.45, 10.6), navGreen); band.position.y = 1.45;
         fg.add(hull, cabin, band);
-        fg.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        fg.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
         root.add(fg);
         _navibusUnits.push({ grp: fg, a: r.a, b: r.b, speed: r.speed, t: idx * 0.5, dir: 1 });
     });
@@ -355,28 +370,6 @@ function buildLoireRiverLife(root) {
         });
     }
     _gullMeshes = { wingLInst, wingRInst };
-}
-
-function createTramHeadsignTexture(code, accentHex) {
-    const c = document.createElement('canvas');
-    c.width = 128; c.height = 48;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#090d14';
-    ctx.fillRect(0, 0, 128, 48);
-    ctx.fillStyle = accentHex || '#10b981';
-    ctx.fillRect(4, 4, 42, 40);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 24px ui-monospace, Menlo, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(code || 'T1', 25, 25);
-    ctx.fillStyle = '#fef08a';
-    ctx.font = 'bold 11px ui-monospace, Menlo, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('T-LINE 44', 52, 25);
-    const tex = new THREE.CanvasTexture(c);
-    if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
 }
 
 function buildTanTramways(root, tramLinesOrRoutes, tramStops = []) {
@@ -406,137 +399,23 @@ function buildTanTramways(root, tramLinesOrRoutes, tramStops = []) {
 
     if (normalized.length === 0) return;
 
-    const whiteBodyMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.24, metalness: 0.28 });
-    const skirtMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.58, metalness: 0.45 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.48, metalness: 0.35 });
-    const greenStripeMat = new THREE.MeshStandardMaterial({ color: '#10b981', roughness: 0.32, metalness: 0.22 });
-    const bellowsMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.85, metalness: 0.15 });
-    const pantoMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.3, metalness: 0.85 });
-    const winMat = new THREE.MeshStandardMaterial({
-        color: '#0f172a',
-        emissive: '#fde68a',
-        emissiveIntensity: 0.32,
-        roughness: 0.12,
-        metalness: 0.82
-    });
-    const cabGlassMat = new THREE.MeshStandardMaterial({ color: '#090f1a', roughness: 0.08, metalness: 0.9 });
-    [whiteBodyMat, skirtMat, roofMat, greenStripeMat, bellowsMat, pantoMat, cabGlassMat].forEach(m => setupMaterialForCsm(m));
-
-    const makeCarModule = (isCab, cabSign, lineAccentMat, headSignMat, lightMat) => {
-        const g = new THREE.Group();
-        const len = isCab ? 6.8 : 7.0;
-        // Lower bogie/wheel skirt
-        const skirt = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.56, len - 0.15), skirtMat);
-        skirt.position.set(0, 0.42, 0);
-        // Main pearl-white body shell
-        const body = new THREE.Mesh(new THREE.BoxGeometry(2.44, 2.48, len), whiteBodyMat);
-        body.position.set(0, 1.94, 0);
-        // Signature TAN/Naolib emerald waist stripe + line accent trim
-        const greenBand = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.34, len + 0.04), greenStripeMat);
-        greenBand.position.set(0, 0.94, 0);
-        const lineTrim = new THREE.Mesh(new THREE.BoxGeometry(2.49, 0.12, len + 0.05), lineAccentMat);
-        lineTrim.position.set(0, 3.02, 0);
-        // Panoramic cabin windows with warm evening glow
-        const winBand = new THREE.Mesh(new THREE.BoxGeometry(2.47, 1.24, len - 0.65), winMat);
-        winBand.position.set(0, 2.04, 0);
-        // Roof fairing
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.22, len - 0.3), roofMat);
-        roof.position.set(0, 3.28, 0);
-        g.add(skirt, body, greenBand, lineTrim, winBand, roof);
-
-        if (isCab) {
-            // Aerodynamic tapered cab nose facing cabSign * +Z
-            const noseZ = cabSign * (len * 0.5 + 0.38);
-            const nose = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.25, 0.78), whiteBodyMat);
-            nose.position.set(0, 1.28, noseZ);
-            const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.18, 1.38, 0.64), cabGlassMat);
-            windshield.position.set(0, 2.38, noseZ - cabSign * 0.08);
-            windshield.rotation.x = cabSign * 0.24;
-            const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.42), headSignMat);
-            signMesh.position.set(0, 2.86, noseZ + cabSign * 0.30);
-            if (cabSign < 0) signMesh.rotation.y = Math.PI;
-            const lampL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.16, 0.10), lightMat);
-            lampL.position.set(-0.76, 0.92, noseZ + cabSign * 0.38);
-            const lampR = lampL.clone();
-            lampR.position.x = 0.76;
-            g.add(nose, windshield, signMesh, lampL, lampR);
-        } else {
-            // Center module roof HVAC pods + diamond steel pantograph reaching overhead wire (y ~ 5.05m)
-            const hvacA = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.32, 1.65), roofMat);
-            hvacA.position.set(0, 3.52, -1.8);
-            const hvacB = hvacA.clone();
-            hvacB.position.z = 1.8;
-            const armLower = new THREE.Mesh(new THREE.BoxGeometry(0.10, 1.05, 0.10), pantoMat);
-            armLower.position.set(0, 3.85, -0.35);
-            armLower.rotation.x = 0.48;
-            const armUpper = new THREE.Mesh(new THREE.BoxGeometry(0.10, 1.05, 0.10), pantoMat);
-            armUpper.position.set(0, 4.55, -0.35);
-            armUpper.rotation.x = -0.48;
-            const collector = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.08, 0.14), pantoMat);
-            collector.position.set(0, 5.02, 0.0);
-            g.add(hvacA, hvacB, armLower, armUpper, collector);
-        }
-        return g;
-    };
-
     const stopsClean = Array.isArray(tramStops) ? tramStops : [];
 
-    // Spawn 2 articulated trams per stitched line (opposite directions on their own right-hand tracks)
+    // 2 rames par ligne, une par sens, chacune sur sa voie de droite
     normalized.forEach((route, rIdx) => {
-        const totalLen = polylineLength(route.pts);
-        const lineAccentMat = new THREE.MeshStandardMaterial({ color: route.color, roughness: 0.35, metalness: 0.25 });
-        const headSignMat = new THREE.MeshBasicMaterial({ map: createTramHeadsignTexture(route.line, route.color) });
-
+        const len = polylineLength(route.pts), stopDists = projectStops(route.pts, stopsClean);
         [1, -1].forEach((dir, dIdx) => {
-            const frontLightMat = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
-            const rearLightMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
-
-            const carFront = makeCarModule(true, 1, lineAccentMat, headSignMat, frontLightMat);
-            const carMid = makeCarModule(false, 0, lineAccentMat, headSignMat, null);
-            const carRear = makeCarModule(true, -1, lineAccentMat, headSignMat, rearLightMat);
-            const bellowsA = new THREE.Mesh(new THREE.BoxGeometry(2.14, 2.55, 1.15), bellowsMat);
-            const bellowsB = new THREE.Mesh(new THREE.BoxGeometry(2.14, 2.55, 1.15), bellowsMat);
-
-            const parts = [carFront, bellowsA, carMid, bellowsB, carRear];
-            parts.forEach(p => {
-                p.traverse(o => {
-                    if (o.isMesh && o.material && !o.material.transparent) {
-                        o.castShadow = true;
-                        o.receiveShadow = true;
-                        setupMaterialForCsm(o.material);
-                    }
-                });
-                root.add(p);
-            });
-
             const startFrac = (rIdx * 0.23 + dIdx * 0.48) % 0.86 + 0.07;
-            _tramUnits.push({
-                pts: route.pts,
-                len: totalLen,
-                doubleTrack: route.doubleTrack,
-                dist: startFrac * totalLen,
-                dir,
-                speed: 11.2,
-                stopTimer: 0,
-                stopCooldown: 3.0,
-                lastStopDist: -999,
-                stops: stopsClean,
-                carFront,
-                carMid,
-                carRear,
-                bellowsA,
-                bellowsB,
-                parts,
-                frontLightMat,
-                rearLightMat
-            });
+            const tr = buildTram(root, route.line, route.color);
+            _tramUnits.push(Object.assign(tr, { pts: route.pts, len, doubleTrack: route.doubleTrack, stopDists, dist: Math.max(TRAM_LENGTH, Math.min(len - TRAM_LENGTH, startFrac * len)), dir, v: 9, lastStop: null }));
         });
     });
     window._debugTrams = () => _tramUnits.map(t => ({
         dist: +t.dist.toFixed(1),
         dir: t.dir,
-        stopTimer: +t.stopTimer.toFixed(2),
-        stopCooldown: +t.stopCooldown.toFixed(2),
+        v: +t.v.toFixed(2),
+        open: +t.open.toFixed(2),
+        stops: t.stopDists.length,
         x: +t.carMid.position.x.toFixed(1),
         z: +t.carMid.position.z.toFixed(1)
     }));
@@ -573,6 +452,7 @@ function createNameplateSprite(name, badge, accentHex) {
     return sp;
 }
 
+window.addEventListener('avatar-models-changed', () => syncCityVipNpcs());
 export function syncCityVipNpcs() {
     if (!_vipGroup) return;
     while (_vipGroup.children.length > 0) {
@@ -682,8 +562,8 @@ export function syncCityVipNpcs() {
         holder.rotation.y = npc.yaw;
 
         if (avatarFn) {
-            const av = avatarFn(npc.style, npc.tier, npc.variant);
-            av.position.y = 0;
+            const av = avatarFn(npc.style, npc.tier, npc.variant, npc.id.replace('signed_', ''));
+            if (av.userData.hero) av.scale.setScalar(av.userData.hero.realScale); // vraie taille humaine en ville
             holder.add(av);
         } else {
             const fallback = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 1.7, 10), standMat);
@@ -704,6 +584,8 @@ export function syncCityVipNpcs() {
         holder.add(plate);
 
         _vipGroup.add(holder);
+        holder.traverse((o) => { if (o.isMesh && o.material && !o.material.transparent) { o.castShadow = true; setupMaterialForCsm(o.material); } });
+        batchStaticMeshes(holder, 1e6);
         _vipEntities.push({
             ...npc,
             y,
@@ -968,6 +850,12 @@ export function onNantesManifestApplied(manifest) {
         }
     }
 
+    loadVehicles(_npcRoot, getCityGroundHeight).then((ok) => {
+        if (!ok) return;
+        _vehiclesOn = true;
+        [_carMeshes, _busMeshes, _bikeMeshes].forEach((set) => set && Object.values(set).forEach((m) => { m.visible = false; }));
+    });
+
     // Spawn real articulated TAN Tramways along stitched IGN Tramway lines (T1, T2, T3)
     const tramSource = (Array.isArray(manifest.tramLines) && manifest.tramLines.length > 0)
         ? manifest.tramLines
@@ -1012,12 +900,17 @@ export function initCityNpcs(cityRoot) {
 
 export function tickCityNpcs(tSec, playerPose) {
     if (!_npcRoot) return;
-    const dt = 0.016;
+    // Temps réel en jeu (la vie en ville garde le même rythme à 30 ou 120 FPS) ; pas fixe pour le teaser et l'export.
+    const nowMs = performance.now();
+    const dt = window._teaserActive ? 0.016 : Math.min(0.05, Math.max(0.001, (nowMs - (_lastNpcMs || nowMs - 16)) / 1000));
+    _lastNpcMs = nowMs;
     const px = playerPose ? playerPose.x : 9999;
     const pz = playerPose ? playerPose.z : 9999;
 
     // 1. Update Instanced Pedestrians (refined proportions + hair + swinging arms + day/night density)
-    if (_pedMeshes && _pedData.length > 0) {
+    const cam0 = globalThis.camera?.position;
+    tickCrowd(dt, window._teaserActive ? null : playerPose, window._teaserActive && cam0 ? cam0 : { x: px, z: pz }, getCityWeatherState());
+    if (_pedMeshes && !isCrowdReady() && _pedData.length > 0) {
         const { shadowInst, torsoInst, headInst, hairInst, legLInst, legRInst, armLInst, armRInst } = _pedMeshes;
         const wNow = getCityWeatherState();
         const isLateNight = (wNow.hour >= 23 || wNow.hour < 6);
@@ -1121,8 +1014,12 @@ export function tickCityNpcs(tSec, playerPose) {
 
     // 2. Update Instanced Light Traffic on IGN Roads (with simulated traffic-light pauses)
     const redPhase = Math.floor(tSec / 12) % 2 === 1;
-    if (_carMeshes && _carData.length > 0) {
+    tickVehicles(dt, window._teaserActive ? null : playerPose, getCityWeatherState().hour, window._teaserActive ? cam0 : { x: px, z: pz });
+    if (_carMeshes && !_vehiclesOn && _carData.length > 0) {
         const { chassisInst, cabinInst, axleInst, headInst, tailInst } = _carMeshes;
+        const lit = 1 - getDayWeights(getCityWeatherState().hour).day;
+        _carLightMats.headMat.color.set('#fff1cf').multiplyScalar(0.8 + lit * 4.5);
+        _carLightMats.tailMat.color.set('#ff2a1c').multiplyScalar(0.35 + lit * 2.4);
         for (let i = 0; i < _carData.length; i++) {
             const c = _carData[i];
             const distP = Math.hypot(px - c.x, pz - c.z);
@@ -1163,11 +1060,11 @@ export function tickCityNpcs(tSec, playerPose) {
             const latX = fwdZ;
             const latZ = -fwdX;
             [-0.64, 0.64].forEach((sideOff, si) => {
-                _dummy.position.set(c.x + fwdX * 2.08 + latX * sideOff, gy + 0.48, c.z + fwdZ * 2.08 + latZ * sideOff);
+                _dummy.position.set(c.x + fwdX * 1.98 + latX * sideOff * 0.92, gy + 0.56, c.z + fwdZ * 1.98 + latZ * sideOff);
                 _dummy.updateMatrix();
                 headInst.setMatrixAt(i * 2 + si, _dummy.matrix);
 
-                _dummy.position.set(c.x - fwdX * 2.08 + latX * sideOff, gy + 0.50, c.z - fwdZ * 2.08 + latZ * sideOff);
+                _dummy.position.set(c.x - fwdX * 2.0 + latX * sideOff * 0.96, gy + 0.68, c.z - fwdZ * 2.0 + latZ * sideOff);
                 _dummy.updateMatrix();
                 tailInst.setMatrixAt(i * 2 + si, _dummy.matrix);
             });
@@ -1180,7 +1077,7 @@ export function tickCityNpcs(tSec, playerPose) {
     }
 
     // 2b. Naolib Chronobus & Urban Cyclists
-    if (_busMeshes && _busData.length > 0) {
+    if (_busMeshes && !_vehiclesOn && _busData.length > 0) {
         const { busBodyInst, busStripInst, busGlassInst } = _busMeshes;
         for (let i = 0; i < _busData.length; i++) {
             const b = _busData[i];
@@ -1200,7 +1097,7 @@ export function tickCityNpcs(tSec, playerPose) {
         busGlassInst.instanceMatrix.needsUpdate = true;
     }
 
-    if (_bikeMeshes && _bikeData.length > 0) {
+    if (_bikeMeshes && !_vehiclesOn && _bikeData.length > 0) {
         const { bikeFrameInst, bikeRiderInst } = _bikeMeshes;
         for (let i = 0; i < _bikeData.length; i++) {
             const bk = _bikeData[i];
@@ -1267,58 +1164,21 @@ export function tickCityNpcs(tSec, playerPose) {
         const lat = doubleTrack ? 1.65 : 0;
         const rx = s.x - Math.cos(travelYaw) * lat;
         const rz = s.z + Math.sin(travelYaw) * lat;
-        const ry = getCityGroundHeight(rx, rz) + 0.16;
+        const ry = getCityGroundHeight(rx, rz) + 0.01;
         return { x: rx, y: ry, z: rz, yaw: travelYaw };
     };
-    const carStep = 7.65;
-    for (let i = 0; i < _tramUnits.length; i++) {
-        const tr = _tramUnits[i];
-        if (tr.stopCooldown > 0) {
-            tr.stopCooldown = Math.max(0, tr.stopCooldown - dt);
-        }
-        if (tr.stopTimer > 0) {
-            tr.stopTimer = Math.max(0, tr.stopTimer - dt);
-        } else {
-            tr.dist += tr.dir * tr.speed * dt;
-            if (tr.dist > tr.len - 10) { tr.dist = tr.len - 10; tr.dir = -1; tr.lastStopDist = -999; tr.stopCooldown = 4.0; }
-            if (tr.dist < 10) { tr.dist = 10; tr.dir = 1; tr.lastStopDist = -999; tr.stopCooldown = 4.0; }
-        }
-
-        const pFront = placeOnRail(tr.pts, Math.min(tr.len, Math.max(0, tr.dist + tr.dir * carStep)), tr.dir, tr.doubleTrack);
-        const pMid = placeOnRail(tr.pts, tr.dist, tr.dir, tr.doubleTrack);
-        const pRear = placeOnRail(tr.pts, Math.min(tr.len, Math.max(0, tr.dist - tr.dir * carStep)), tr.dir, tr.doubleTrack);
-
-        // Brief realistic pause at TAN platform station (cooldown + min 45m separation prevents twin-platform lock!)
-        if (tr.stopTimer <= 0 && tr.stopCooldown <= 0 && Math.abs(tr.dist - tr.lastStopDist) >= 45 && tr.stops && tr.stops.length > 0) {
-            for (let si = 0; si < tr.stops.length; si++) {
-                const st = tr.stops[si];
-                if (Math.hypot(pMid.x - st[0], pMid.z - st[1]) < 6.0) {
-                    tr.stopTimer = 2.2;
-                    tr.stopCooldown = 8.0;
-                    tr.lastStopDist = tr.dist;
-                    break;
-                }
-            }
-        }
-
-        tr.carFront.position.set(pFront.x, pFront.y, pFront.z);
-        tr.carFront.rotation.y = pFront.yaw;
-        tr.carMid.position.set(pMid.x, pMid.y, pMid.z);
-        tr.carMid.rotation.y = pMid.yaw;
-        tr.carRear.position.set(pRear.x, pRear.y, pRear.z);
-        tr.carRear.rotation.y = pRear.yaw;
-
-        // Position dark accordion bellows cleanly between articulated car sections
-        tr.bellowsA.position.set((pFront.x + pMid.x) * 0.5, (pFront.y + pMid.y) * 0.5 + 1.85, (pFront.z + pMid.z) * 0.5);
-        tr.bellowsA.rotation.y = Math.atan2(pFront.x - pMid.x, pFront.z - pMid.z);
-        tr.bellowsB.position.set((pMid.x + pRear.x) * 0.5, (pMid.y + pRear.y) * 0.5 + 1.85, (pMid.z + pRear.z) * 0.5);
-        tr.bellowsB.rotation.y = Math.atan2(pMid.x - pRear.x, pMid.z - pRear.z);
-    }
+    const onFoot = window._teaserActive ? null : playerPose;
+    for (const tr of _tramUnits) tickTram(tr, dt, (d) => placeOnRail(tr.pts, Math.min(tr.len, d), tr.dir, tr.doubleTrack), onFoot);
+    setTramLight(getCityWeatherState().hour);
+    updateTramDetail(_tramUnits, globalThis.camera?.position);
+    updateTramAudio(_tramUnits, onFoot);
 
     // 4. VIP NPCs Idle & Face-Player Reactivity
     for (let i = 0; i < _vipEntities.length; i++) {
         const npc = _vipEntities[i];
         const dist = Math.hypot(px - npc.x, pz - npc.z);
+        npc.group.visible = dist < 130;
+        if (!npc.group.visible) continue;
         npc.group.position.y = npc.y + Math.sin(tSec * 2.6 + npc.phase) * 0.025;
         const targetYaw = (dist < 7.0) ? Math.atan2(px - npc.x, pz - npc.z) : npc.baseYaw;
         let diff = targetYaw - npc.group.rotation.y;

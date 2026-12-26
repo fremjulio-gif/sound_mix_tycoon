@@ -39,6 +39,7 @@ import { THREE } from './libs.js';
                 
                 const AudioContext = window.AudioContext || window.webkitAudioContext;
                 audioCtx = new AudioContext();
+                window._gameAudioCtx = audioCtx; // partagé avec les sons de la ville
 
                 // 🚨 LE FIX EST ICI : Déblocage immédiat de l'audio 
                 if (audioCtx.state === 'suspended') {
@@ -66,6 +67,10 @@ import { THREE } from './libs.js';
 
                 masterGain.connect(biquadFilter); // Connecte le masterGain au filtre
                 biquadFilter.connect(audioCtx.destination); // Connecte le filtre à la destination
+                // Analyse seule (non reliée à la sortie) : fait pulser l'image sur les kicks
+                window._musicAnalyser = audioCtx.createAnalyser();
+                window._musicAnalyser.fftSize = 256;
+                biquadFilter.connect(window._musicAnalyser);
 
                 // Maintenant, on peut télécharger les fichiers en prenant tout le temps nécessaire
                 const loadPromises = Object.keys(tracks).map(async (key) => {

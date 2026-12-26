@@ -1,4 +1,5 @@
 import { THREE } from './libs.js';
+import { getCineTarget } from './cine-pipeline.js';
 
 
     // ==========================================
@@ -869,6 +870,8 @@ function initTooltipListeners() {
 
         const canvas = document.getElementById('sys-canvas');
         if (!canvas || !canvas.parentElement) return;
+        const pcLayer = document.getElementById('pc-ui-layer');
+        if (pcLayer && pcLayer.contains(canvas) && pcLayer.style.display !== 'flex') return; // PC fermé : aucune mesure de mise en page
 
         const rect = canvas.parentElement.getBoundingClientRect();
         // Sécurité si caché ou taille invalide (Mobile caché temporairement)
@@ -1952,6 +1955,7 @@ globalThis.activeAchievementFilter = 'all';
 
         // Ajoute une animation quand de l'argent est gagné
         if (amount > 0) {
+            juicePulse(Math.min(0.9, 0.25 + Math.log10(1 + amount) * 0.12));
             spawnMoneyParticles(customRect); // On passe la position perso ici
             const hudAvatar = document.getElementById('hud-avatar');
             if (hudAvatar) {
@@ -2371,6 +2375,7 @@ globalThis.activeAchievementFilter = 'all';
                     if (btnLbl) btnLbl.textContent = 'REPRENDRE LA SESSION';
 
                     // Synchronise le palier débloqué, le perso du palier et ses 4 variantes
+                    if (!window._loginVariantTouched) window._pendingAvatarGender = parsedSave.avatarGender || null;
                     const maxTier = parsedSave.studioUnlocked ? 4 : Math.max(1, Number(parsedSave.roomTier) || 1, Number(parsedSave.avatarTier) || 1);
                     const savedTier = Math.max(1, Math.min(maxTier, Number(parsedSave.avatarTier) || maxTier));
                     const selTier = (window._loginVariantTouched && window._loginSelectedTier <= maxTier) ? window._loginSelectedTier : savedTier;
@@ -2583,6 +2588,8 @@ globalThis.activeAchievementFilter = 'all';
             }
             // Synchronise le personnage du palier & sa variante choisie (3D + HUD + thème) avec le niveau de room chargé
             const maxUnlockedTier = state.studioUnlocked ? 4 : Math.max(1, Number(state.roomTier) || 1, Number(state.avatarTier) || 1);
+            if (window._pendingAvatarGender) state.avatarGender = window._pendingAvatarGender;
+            window._pendingAvatarGender = null;
             if (window._loginVariantTouched) {
                 if (typeof window._loginSelectedTier === 'number') {
                     state.avatarTier = Math.max(1, Math.min(maxUnlockedTier, window._loginSelectedTier));
@@ -2635,7 +2642,10 @@ globalThis.activeAchievementFilter = 'all';
             await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
 
             // Correctif 1 : Pré-compilation des shaders pour éviter le freeze au lancement
+            // Même cible que le rendu réel, sinon les shaders compilés ici ne serviraient pas
+            renderer.setRenderTarget(getCineTarget());
             renderer.compile(scene, camera);
+            renderer.setRenderTarget(null);
             // Correctif 2 : Warmup des fonctions de mouvement pour éviter le lag au premier input
             warmupMovement();
             isSceneReady = true; // Débloque la boucle animate3D
@@ -3828,6 +3838,8 @@ globalThis.activeAchievementFilter = 'all';
     // GÉNÉRATEUR DE CONFETTIS DIGITAUX
     // ==========================================
     function fireConfetti(type = 'banger') {
+        if (type === 'banger') { juicePulse(1.4); juiceShake(0.55); juiceFlash('#ffcf70', 0.4); }
+        else { juicePulse(0.9); juiceShake(0.2); }
         // Paramétrage selon le type d'événement
         let count = 0;
         let colors = [];

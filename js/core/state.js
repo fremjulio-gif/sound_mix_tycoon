@@ -40,7 +40,7 @@ const DEFAULT_STATE = {
             history: { money: [{ amt: 100, txt: "Initial Bank Setup" }], followers: [] },
             isExporting: false, isSleeping: false, isEventActive: false,
             roomTier: 1, studioUnlocked: false, activeLocation: 'bedroom',
-            avatarTier: 1, avatarVariant: 0, avatarTierPrompted: 1,
+            avatarTier: 1, avatarVariant: 0, avatarTierPrompted: 1, avatarGender: null,
             labelName: '42E RECORDS', labelNamed: false, rivalNamed: false, signedArtists: [], artistRoyaltyMults: {}, artistLastSingleDay: {}, labelSinglesCount: 0,
             completedSyncIds: [], placedSyncTrackKeys: [], lastSyncRefreshDay: 0,
             albums: [],

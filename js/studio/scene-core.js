@@ -1,4 +1,7 @@
 import { THREE } from '../core/libs.js';
+import { isCinePipelineAvailable, renderCine } from '../core/cine-pipeline.js';
+import { applyShake, tickJuice } from '../core/juice.js';
+import { getCanvasDpr, initQuality, onQualityChange, tickAdaptiveResolution } from '../core/quality.js';
 
         // ==========================================
         // 2. THREE.JS SCENE
@@ -31,6 +34,28 @@ import { THREE } from '../core/libs.js';
         globalThis.restlessTargetPosZ = 0;
         globalThis.wasMovingLastFrame = false;
 
+/** Étalonnage des intérieurs : chaud et feutré, plus contrasté la nuit, sol légèrement ciré. */
+const _interiorLook = {
+    aoRadius: 0.42, aoIntensity: 0.85, aoFar: 22, gloss: 0.42, floorY: -1.0, floorTol: 0.09,
+    bloom: 0.075, bloomThreshold: 0.95, vignette: 0.36, grain: 0.024, ca: 0.0030, contrast: 0.14, saturation: 1.08,
+    shadowTint: [-0.004, 0.000, 0.012], highTint: [0.016, 0.006, -0.012]
+};
+function renderInteriorFrame(r, s, c) {
+    const u = window.exteriorSkyUniforms;
+    const cine = isCinePipelineAvailable();
+    if (u && u.uDisplayRef) u.uDisplayRef.value = cine ? 1 : 0;
+    const pro = window.activeStudioLocation === 'pro_studio';
+    _interiorLook.bloom = pro ? 0.10 : 0.075;
+    _interiorLook.gloss = pro ? 0.62 : 0.34;
+    tickAdaptiveResolution();
+    tickJuice(0);
+    if (!window._teaserActive) applyShake(c);
+    const done = cine && renderCine(r, s, c, _interiorLook);
+    if (!done) { if (u && u.uDisplayRef) u.uDisplayRef.value = 0; r.render(s, c); }
+    else u && u.uDisplayRef && (u.uDisplayRef.value = 0);
+}
+window.renderInteriorFrame = renderInteriorFrame;
+
 function initSceneCore() {
         const GRID_SIZE = 1.0; 
 
@@ -61,6 +86,10 @@ function initSceneCore() {
             renderer.outputColorSpace = THREE.SRGBColorSpace;
         }
         container.appendChild(renderer.domElement);
+        globalThis.renderer = renderer;
+        initQuality();
+        renderer.setPixelRatio(getCanvasDpr());
+        onQualityChange(() => { if (!window._teaserActive) handleViewportResize(); });
 
         // --- ENVIRONNEMENT STUDIO PBR LUMINEUX (PMREM) POUR REFLETS ARCHITECTURAUX ---
         try {
@@ -151,8 +180,7 @@ function initSceneCore() {
                 camera.fov = Math.max(42, Math.min(90, baseFov + (window.fps ? window.fps.fovZoomOffset : 0)));
                 camera.updateProjectionMatrix();
 
-                const dprNow = isMobile ? Math.min(window.devicePixelRatio || 1, 1.25) : Math.min(window.devicePixelRatio || 1, 2);
-                renderer.setPixelRatio(dprNow);
+                renderer.setPixelRatio(getCanvasDpr());
                 renderer.setSize(w, h);
 
                 if (isMobile) {
@@ -664,7 +692,7 @@ function initSceneCore() {
 
                 renderer.toneMappingExposure += ((isNight ? 1.18 : 1.10) - renderer.toneMappingExposure) * 0.05;
             } catch(e) { console.warn('Login preview tick:', e); }
-            renderer.render(scene, camera);
+            renderInteriorFrame(renderer, scene, camera);
             return;
         }
 
@@ -1883,7 +1911,7 @@ function initSceneCore() {
         // --- LE RENDU FINAL (INDISPENSABLE POUR VOIR LA ROOM) ---
         // On ne rend la scène 3D que si le PC n'est pas actif (gain massif de GPU)
         if (!document.body.classList.contains('os-active')) {
-            renderer.render(scene, camera);
+            renderInteriorFrame(renderer, scene, camera);
         }
     }
 

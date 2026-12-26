@@ -1,4 +1,8 @@
 import { THREE } from '../core/libs.js';
+import { tickJuice } from '../core/juice.js';
+import { makeBeamMaterial } from '../core/cine-pipeline.js';
+import { getCanvasDpr } from '../core/quality.js';
+import { buildCarBody, buildCarGlass, buildCarRoof, buildWheel } from './car-geometry.js';
 import {
     getCityGroundHeight,
     forceStreamTilesAt,
@@ -795,7 +799,6 @@ function buildTeaserHeroCar(scene) {
     const bodyMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.22, metalness: 0.78 });
     const glassMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.08, metalness: 0.90 });
     const wheelMat = new THREE.MeshStandardMaterial({ color: '#09090b', roughness: 0.85 });
-    const rimMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.28, metalness: 0.85 });
     const headMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
     const tailMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
     const flameMat = new THREE.MeshBasicMaterial({
@@ -806,32 +809,32 @@ function buildTeaserHeroCar(scene) {
         depthWrite: false
     });
 
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.56, 4.45), bodyMat);
-    chassis.position.y = 0.52;
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.20, 1.55), bodyMat);
-    hood.position.set(0, 0.78, 1.25); hood.rotation.x = 0.08;
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.48, 2.05), glassMat);
-    cabin.position.set(0, 0.96, -0.15);
-    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.08, 0.34), bodyMat);
-    spoiler.position.set(0, 0.98, -2.06);
-
-    const wGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 14);
-    wGeo.rotateZ(Math.PI * 0.5);
-    const rGeo = new THREE.CylinderGeometry(0.20, 0.20, 0.28, 10);
-    rGeo.rotateZ(Math.PI * 0.5);
-    [[-0.95, 1.40], [0.95, 1.40], [-0.95, -1.35], [0.95, -1.35]].forEach(([wx, wz]) => {
-        const w = new THREE.Mesh(wGeo, wheelMat); w.position.set(wx, 0.36, wz);
-        const r = new THREE.Mesh(rGeo, rimMat); r.position.set(wx, 0.36, wz);
-        car.add(w, r);
+    const chassis = new THREE.Mesh(buildCarBody('coupe'), bodyMat);
+    const cabin = new THREE.Mesh(buildCarGlass('coupe'), glassMat);
+    const roof = new THREE.Mesh(buildCarRoof('coupe'), bodyMat);
+    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.06, 0.34), bodyMat);
+    spoiler.position.set(0, 1.02, -1.98);
+    [-0.62, 0.62].forEach((x) => {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.16), bodyMat);
+        leg.position.set(x, 0.92, -1.95);
+        car.add(leg);
+    });
+    wheelMat.vertexColors = true;
+    wheelMat.color.set('#ffffff');
+    const wGeo = buildWheel(0.34, 0.26, 7);
+    [[-0.84, 1.34], [0.84, 1.34], [-0.86, -1.34], [0.86, -1.34]].forEach(([wx, wz]) => {
+        const w = new THREE.Mesh(wGeo, wheelMat); w.position.set(wx, 0.34, wz);
+        car.add(w);
     });
 
     [-0.64, 0.64].forEach((lx) => {
         const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.08), headMat);
-        hl.position.set(lx, 0.56, 2.23);
+        hl.position.set(lx * 0.94, 0.52, 1.99);
+        hl.rotation.y = Math.sign(lx) * 0.35;
         car.add(hl);
     });
-    const tailStrip = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.10, 0.08), tailMat);
-    tailStrip.position.set(0, 0.64, -2.23);
+    const tailStrip = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.07, 0.08), tailMat);
+    tailStrip.position.set(0, 0.68, -2.12);
 
     const flameGeo = new THREE.ConeGeometry(0.16, 1.35, 10);
     flameGeo.rotateX(-Math.PI * 0.5);
@@ -842,7 +845,7 @@ function buildTeaserHeroCar(scene) {
         return fl;
     });
 
-    car.add(chassis, hood, cabin, spoiler, tailStrip);
+    car.add(chassis, cabin, roof, spoiler, tailStrip);
     scene.add(car);
     _state.heroCar = { grp: car, flames };
     return _state.heroCar;
@@ -918,14 +921,7 @@ function buildBounceLiveStage(scene) {
     const beamGeo = new THREE.ConeGeometry(2.6, 11.5, 16, 1, true);
     beamGeo.translate(0, -5.75, 0);
     beamCols.forEach((col, bi) => {
-        const bMat = new THREE.MeshBasicMaterial({
-            color: col,
-            transparent: true,
-            opacity: 0.22,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            side: THREE.DoubleSide
-        });
+        const bMat = makeBeamMaterial(col, 0.22);
         const beam = new THREE.Mesh(beamGeo, bMat);
         beam.position.set(-4.2 + bi * 2.8, 7.2, -5.6);
         grp.add(beam);
@@ -1779,6 +1775,8 @@ function evaluateTeaserFrame(t) {
         tickNantesPlazas(t + 10.0, w.isNight, w.isGolden);
         updateCityLightingAndPostFx(w, scene, camera);
         renderCityFrame(renderer, scene, camera);
+    } else if (typeof window.renderInteriorFrame === 'function') {
+        window.renderInteriorFrame(renderer, scene, camera);
     } else {
         renderer.render(scene, camera);
     }
@@ -1788,6 +1786,7 @@ function evaluateTeaserFrame(t) {
 }
 
 function renderTeaserTick(renderer, scene, camera) {
+    tickJuice(0); // remet à zéro flou, pulsation et particules de jeu pendant le film
     if (!_state.active || !renderer || !scene || !camera) return;
 
     if (_state.phase === 'preloading') {
@@ -1996,7 +1995,7 @@ export function stopCityTeaser() {
         if (camera && renderer) {
             const w = window.innerWidth;
             const h = window.innerHeight;
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const dpr = getCanvasDpr();
             renderer.setPixelRatio(dpr);
             renderer.setSize(w, h);
             renderer.toneMappingExposure = snap.exposure;

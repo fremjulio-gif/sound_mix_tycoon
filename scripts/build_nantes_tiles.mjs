@@ -2033,7 +2033,12 @@ async function run() {
     }
 }
 
-run().catch(err => {
-    console.error('PIPELINE ERROR:', err);
-    process.exit(1);
-});
+// Importable par les autres scripts (build_facades.mjs) sans relancer tout le pipeline
+export { MONUMENT_EXCLUSIONS, HALF_EXTENT, cleanRing, classifyBuildingStyle, l93ToLocal, lineParts, loadIgnOrthoSampler, makeMntSampler, normalizeRingWinding, polygonParts, signedAreaXZ, spatialHash01 };
+
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+    run().catch(err => {
+        console.error('PIPELINE ERROR:', err);
+        process.exit(1);
+    });
+}

@@ -1,5 +1,6 @@
 import { THREE } from '../core/libs.js';
 import { setupMaterialForCsm } from './city-postfx.js';
+import { addGroundDetail, getPaving } from './city-materials.js';
 
 let _plazaGroup = null;
 let _guinguetteMat = null;
@@ -316,18 +317,19 @@ export function buildNantesPlazas(root, getTerrainY) {
     Object.values(mats).forEach(m => { if (!m.transparent) setupMaterialForCsm(m); });
 
     const mkDiscMat = (mode) => {
-        const pair = createRadialCobbleTexture(mode);
+        const pair = getPaving(mode === 'pierre' ? 'slab' : 'sett');
         const m = new THREE.MeshStandardMaterial({
             map: pair.map,
             bumpMap: pair.bumpMap,
-            bumpScale: 0.06,
-            roughnessMap: pair.roughnessMap,
+            bumpScale: 1.2,
             roughness: 0.88,
             metalness: 0.04,
             polygonOffset: true,
             polygonOffsetFactor: -3,
             polygonOffsetUnits: -3
         });
+        m.color.set('#cfc8bb');
+        addGroundDetail(m, 0, { tile: pair.tile });
         setupMaterialForCsm(m);
         return m;
     };
@@ -432,6 +434,7 @@ export function buildNantesPlazas(root, getTerrainY) {
         _plazaGroup.add(mirrorSheet);
 
         _miroirSprayGroup = new THREE.Group();
+        _miroirSprayGroup.userData.dynamic = true;
         const mistMat = new THREE.MeshBasicMaterial({
             map: createMistDiscTexture(),
             transparent: true,

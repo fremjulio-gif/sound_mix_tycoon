@@ -1113,7 +1113,7 @@ function initProStudio42(pbrCtx) {
                 signedIds.slice(0, 4).forEach((artId, idx) => {
                     const meta = LABEL_ARTIST_ROSTER.find(a => a.id === artId) || LABEL_ARTIST_ROSTER[idx % LABEL_ARTIST_ROSTER.length];
                     const slot = slots[idx % slots.length];
-                    const actor = createAvatarGroup(meta.avatarStyle);
+                    const actor = createAvatarGroup(meta.avatarStyle, null, null, meta.id);
                     actor.scale.set(1.55, 1.55, 1.55);
                     actor.position.set(slot.x, slot.y, slot.z);
                     actor.rotation.y = slot.yaw;
