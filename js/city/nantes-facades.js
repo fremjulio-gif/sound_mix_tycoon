@@ -1,4 +1,5 @@
-import { insideCastle } from './monuments-detail.js';
+import { isSteepRoof } from './nantes-roofs.js';
+import { insideLandmark } from './monuments-detail.js';
 import { LAMP_GLSL, MNT_GLSL, mntUniform, surfaceUniforms } from './city-surfaces.js';
 import { THREE } from '../core/libs.js';
 import { getQuality, onQualityChange } from '../core/quality.js';
@@ -19,7 +20,7 @@ const _f = { root: null, cells: [], queue: [], pumping: false, px: 0, pz: 0, gro
 const rng = (seed) => { let s = (seed * 2654435761) >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 
 // --- Accumulateur de géométrie -------------------------------------------------
-const BUFS = ['stone', 'plaster', 'brick', 'panel', 'rust', 'open', 'paint', 'sign', 'slate'];
+const BUFS = ['stone', 'plaster', 'brick', 'panel', 'rust', 'open', 'paint', 'sign', 'slate', 'cygale'];
 class Buf {
     constructor(extra = false) { this.p = []; this.n = []; this.u = []; this.c = []; this.x = extra ? [] : null; this.i = []; }
     quad(a, b, c, d, n, uv, col, col2 = col, x = null) {
@@ -224,6 +225,15 @@ function signTexture() {
     }), true, false);
 }
 
+/** Grande enseigne de la brasserie face au théâtre : lettres dorées sur boiserie verte. */
+function cygaleTexture() {
+    return tex(canvas(1024, 64, (g, W, H) => {
+        g.fillStyle = '#0d2a20'; g.fillRect(0, 0, W, H); g.strokeStyle = '#b8964e'; g.lineWidth = 3; g.strokeRect(6, 6, W - 12, H - 12);
+        g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#e8c77a'; g.font = '600 42px Didot, Georgia, serif'; g.fillText('L A   C Y G A L E', W / 2, H / 2 + 2);
+        g.font = 'italic 26px Georgia, serif'; g.fillText('brasserie', W * 0.16, H / 2 + 2); g.fillText('depuis 1895', W * 0.84, H / 2 + 2);
+    }), true, false);
+}
+
 /** Panneau de ferronnerie (découpe alpha) : barreaux, volutes et lisses, 1 motif = 1 m. */
 function ironTexture() {
     const c = canvas(512, 512, (g, W, H) => {
@@ -255,10 +265,11 @@ function materials() {
         paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, side: THREE.DoubleSide }),
         sign: new THREE.MeshStandardMaterial({ map: signTexture(), vertexColors: true, roughness: 0.5, alphaTest: 0.35, emissive: '#ffe2b0', emissiveIntensity: 0 }),
         slate: patina(new THREE.MeshStandardMaterial({ map: slateTexture(), vertexColors: true, roughness: 0.52, metalness: 0.12, color: '#d6cbbd' }), 'slate'),
+        cygale: new THREE.MeshStandardMaterial({ map: cygaleTexture(), vertexColors: true, roughness: 0.4, metalness: 0.2, emissive: '#ffe2b0', emissiveIntensity: 0 }),
         iron: new THREE.MeshStandardMaterial({ color: '#15181b', alphaMap: ironTexture(), alphaTest: 0.32, side: THREE.DoubleSide, roughness: 0.48, metalness: 0.6 }),
         trim: patina(new THREE.MeshStandardMaterial({ color: '#efe9da', roughness: 0.86 }), 'trim')
     };
-    M.sign.emissiveMap = M.sign.map;
+    M.sign.emissiveMap = M.sign.map; M.cygale.emissiveMap = M.cygale.map;
     M.iron.alphaToCoverage = true;
     Object.values(M).forEach((m) => setupMaterialForCsm(m));
     _f.mats = M;
@@ -299,6 +310,51 @@ function ironPanel(w, d, rep) {
     }
     return b.geometry();
 }
+// --- Sculptures des lieux connus -----------------------------------------------------------------
+function mergeParts(list) {
+    const gs = list.map((g) => (g.index ? g.toNonIndexed() : g)), out = new THREE.BufferGeometry();
+    for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]]) {
+        const a = new Float32Array(gs.reduce((n, g) => n + g.attributes[name].array.length, 0)); let o = 0;
+        for (const g of gs) { a.set(g.attributes[name].array, o); o += g.attributes[name].array.length; }
+        out.setAttribute(name, new THREE.BufferAttribute(a, size));
+    }
+    return out;
+}
+/** Mascaron (tête sculptée à la clé des baies) : origine au centre, +Z vers la rue. */
+function mascaronGeo() {
+    const S = (r, x, y, z, sx, sy, sz) => { const g = new THREE.SphereGeometry(r, 9, 7); g.scale(sx, sy, sz); g.translate(x, y, z); return g; };
+    const beard = new THREE.ConeGeometry(0.1, 0.22, 8); beard.rotateX(Math.PI); beard.translate(0, -0.2, 0.09);
+    const crown = new THREE.BoxGeometry(0.36, 0.08, 0.16); crown.translate(0, 0.21, 0.08);
+    const curls = [-1, 1].map((e) => { const g = new THREE.TorusGeometry(0.072, 0.034, 6, 10); g.translate(e * 0.175, 0.05, 0.07); return g; });
+    return mergeParts([S(0.14, 0, 0.02, 0.09, 1, 1.18, 0.85), S(0.034, 0, -0.005, 0.215, 1, 1.5, 1), S(0.05, 0, 0.07, 0.17, 2.3, 0.55, 0.8), S(0.04, 0, -0.085, 0.18, 2, 0.55, 0.8), beard, crown, ...curls]);
+}
+/** Console à volutes sous les balcons. */
+function consoleGeo() {
+    const s = new THREE.Shape(); s.moveTo(0, 0); s.lineTo(0.40, 0); s.bezierCurveTo(0.44, -0.17, 0.20, -0.09, 0.14, -0.24); s.bezierCurveTo(0.10, -0.34, 0.17, -0.47, 0, -0.52); s.closePath();
+    const g = new THREE.ExtrudeGeometry(s, { depth: 0.13, bevelEnabled: false, curveSegments: 5 }); g.rotateY(-Math.PI / 2); g.translate(0.065, 0, 0); return g;
+}
+/** Arc en plein cintre posé sur une baie rectangulaire (largeur 1, sommet en y = 0) : écoinçons, archivolte et clé. */
+function archGeo() {
+    const half = (e) => { const s = new THREE.Shape(); s.moveTo(e * 0.5, -0.5); s.lineTo(e * 0.5, 0); s.lineTo(0, 0); s.absarc(0, -0.5, 0.5, Math.PI / 2, e > 0 ? 0 : Math.PI, e > 0); return s; };
+    const fill = new THREE.ShapeGeometry([half(1), half(-1)], 8); fill.translate(0, 0, -0.12);
+    const r = new THREE.Shape(); r.absarc(0, -0.5, 0.595, 0, Math.PI, false); r.absarc(0, -0.5, 0.5, Math.PI, 0, true);
+    const ring = new THREE.ExtrudeGeometry(r, { depth: 0.1, bevelEnabled: false, curveSegments: 10 }); ring.translate(0, 0, -0.04);
+    const key = new THREE.BoxGeometry(0.12, 0.19, 0.18); key.translate(0, 0.03, 0.02);
+    return mergeParts([fill, ring, key]);
+}
+
+// Lieux connus (axes relevés sur OpenStreetMap) : chacun reçoit ses détails propres
+const STRASBOURG = [[569, -179], [257, -806]], FOSSE = [[-168, 68], [-400, 180], [-579, 267], [-900, 470], [-1200, 638]];
+const nearLine = (x, z, line, d) => line.some(([bx, bz], i) => { if (!i) return false; const [ax, az] = line[i - 1], dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz))); return Math.hypot(x - ax - dx * t, z - az - dz * t) < d; });
+function placeOf(x, z, feydeau) {
+    if (Math.hypot(x + 60, z + 213) < 68) return 'royale';
+    if (Math.hypot(x + 356, z + 68) < 75) return 'graslin';
+    if (feydeau) return 'feydeau';
+    if (nearLine(x, z, STRASBOURG, 24)) return 'strasbourg';
+    if (nearLine(x, z, FOSSE, 45)) return 'fosse';
+    return '';
+}
+
 let _parts = null;
 function parts() {
     if (_parts) return _parts;
@@ -310,6 +366,9 @@ function parts() {
         iron: { geo: ironPanel(1.62, 0.36, 2), mat: 'iron', dist: 230 },
         longSlab: { geo: boxes([[-0.5, 0.5, -0.16, 0, 0, 0.88], [-0.41, -0.355, -0.44, -0.16, 0, 0.44], [0.355, 0.41, -0.44, -0.16, 0, 0.44]]), mat: 'trim', dist: 240, shadow: true },
         longIron: { geo: ironPanel(1, 0.82, 3), mat: 'iron', dist: 300 },
+        arch: { geo: archGeo(), mat: 'trim', dist: 180 },
+        mascaron: { geo: mascaronGeo(), mat: 'trim', dist: 95 },
+        console: { geo: consoleGeo(), mat: 'trim', dist: 130 },
         // Lucarne : jouées, linteau, fronton de zinc
         dormer: { geo: boxes([[-0.72, -0.48, 0, 1.75, -1.7, 0.02], [0.48, 0.72, 0, 1.75, -1.7, 0.02], [-0.72, 0.72, 1.55, 1.82, -1.7, 0.04], [-0.86, 0.86, 1.82, 1.94, -1.8, 0.16], [-0.72, 0.72, -0.12, 0.14, -0.3, 0.10]]), mat: 'trim', dist: 330 }
     };
@@ -329,7 +388,9 @@ const DOOR = [[0.05, 0.12, 0.09], [0.05, 0.08, 0.17], [0.17, 0.08, 0.04], [0.22,
 
 function buildBuilding(B, id, cell, ground) {
     const R = rng(id + 101), modern = !!B.m, H = B.g - B.b, timber = B.k === 2, plaster = B.k === 3 || timber, feydeau = B.k === 4, brick = B.k === 5, contemp = B.k === 7, tower = B.k === 8, concrete = modern && !contemp && !tower;
-    const warm = R(), t = 0.80 + R() * 0.17, pickT = (A) => A[Math.floor(R() * A.length)].map((v) => v * (0.92 + t * 0.09)), tint = tower ? pickT(TOWER) : contemp ? pickT(CLAD) : concrete ? pickT(BETON) : brick ? pickT(BRICK) : plaster ? PLASTER[Math.floor(R() * PLASTER.length)].map((v) => v * (0.9 + t * 0.12)) : [t, t * (0.965 - warm * 0.03), t * (0.90 - warm * 0.10)];
+    const mx = B.e.reduce((a, q) => a + q[0], 0) / B.e.length, mz = B.e.reduce((a, q) => a + q[1], 0) / B.e.length, place = modern || brick || timber ? '' : placeOf(mx, mz, feydeau);
+    const arcade = place === 'royale' || place === 'graslin' || place === 'feydeau', heads = place === 'royale' || place === 'feydeau' || (place === 'fosse' && id % 2 === 0), corbels = !!place, uniform = place === 'royale' || place === 'graslin';
+    const warm = R(), t = uniform ? 0.93 : 0.80 + R() * 0.17, pickT = (A) => A[Math.floor(R() * A.length)].map((v) => v * (0.92 + t * 0.09)), tint = tower ? pickT(TOWER) : contemp ? pickT(CLAD) : concrete ? pickT(BETON) : brick ? pickT(BRICK) : plaster ? PLASTER[Math.floor(R() * PLASTER.length)].map((v) => v * (0.9 + t * 0.12)) : [t, t * (0.965 - warm * 0.03), t * (0.90 - warm * 0.10)];
     const wood = WOOD[Math.floor(R() * WOOD.length)];
     const dark = (k) => tint.map((v) => v * k);
     const GF = H < 7.5 ? 3.3 : Math.min(4.4, Math.max(3.7, H * 0.235));
@@ -337,7 +398,7 @@ function buildBuilding(B, id, cell, ground) {
     const weights = Array.from({ length: nf }, (_, i) => modern ? 1 : (i === 0 ? 1.12 : (i === nf - 1 && nf > 2 ? 0.84 : 1.04 - i * 0.03)));
     const sumW = weights.reduce((a, b) => a + b, 0), usable = H - GF - (modern ? 0.3 : 0.75);
     const floors = []; { let y = B.b + GF; for (const w of weights) { const h = usable * w / sumW; floors.push([y, h]); y += h; } }
-    const longBal = !modern && !plaster && !brick && nf >= 3 && (R() > 0.35 || feydeau), balMode = timber || brick ? 0 : (plaster ? R() * 0.5 : (feydeau ? 0.9 : R())), hasDormers = !modern && H > 9 && R() > 0.12;
+    const longBal = !modern && !plaster && !brick && nf >= 3 && place !== 'royale' && (R() > 0.35 || feydeau || place === 'graslin' || place === 'strasbourg'), balMode = timber || brick ? 0 : (plaster ? R() * 0.5 : (place === 'royale' ? 0.1 : (feydeau ? 0.9 : R()))), hasDormers = !modern && H > 9 && R() > 0.12;
     const shopHue = () => SHOP[Math.floor(R() * SHOP.length)];
 
     for (const [x0, z0, x1, z1, party, cor, gMin] of B.e) {
@@ -345,6 +406,7 @@ function buildBuilding(B, id, cell, ground) {
         const P = (u, y, d) => [x0 + ux * u + N[0] * d, y, z0 + uz * u + N[2] * d];
         const C = cell, W = brick ? C.brick : (contemp ? C.panel : (plaster || modern ? C.plaster : C.stone));
         const a = cor & 1 ? -SKIN : 0, e = L + (cor & 2 ? SKIN : 0);
+        const emx = (x0 + x1) / 2, emz = (z0 + z1) / 2, cygale = emx > -360 && emx < -328 && emz > -48 && emz < -34 && N[2] < -0.6, arched = arcade || cygale;
         const wall = (buf, u0, u1, y0, y1, c0 = tint, c1 = c0, d = SKIN) => {
             if (u1 - u0 < 0.004 || y1 - y0 < 0.004) return;
             buf.quad(P(u0, y0, d), P(u1, y0, d), P(u1, y1, d), P(u0, y1, d), N, [u0 / 4.8, (y0 - B.b) / 4.8, u1 / 4.8, (y0 - B.b) / 4.8, u1 / 4.8, (y1 - B.b) / 4.8, u0 / 4.8, (y1 - B.b) / 4.8], c0, c1);
@@ -376,25 +438,31 @@ function buildBuilding(B, id, cell, ground) {
         const gBuf = modern || brick ? W : (plaster ? C.plaster : C.rust);
         if (!nb && !openTop) wall(gBuf, a, e, yBot, yGF, dark(0.70), tint);
         const doorBay = nb ? Math.floor(R() * nb) : -1;
-        let shop = B.s && nb ? shopHue() : null, sign = Math.floor(R() * SIGNS.length), run = 0;
-        const awn = R() > 0.62 ? AWN[Math.floor(R() * AWN.length)] : null;
+        let shop = cygale ? [0.045, 0.13, 0.10] : (B.s && nb ? shopHue() : null), sign = Math.floor(R() * SIGNS.length), run = 0;
+        const awn = R() > 0.62 && !arched ? AWN[Math.floor(R() * AWN.length)] : null;
+        // cintre, clé et mascaron au-dessus d'une baie du rez-de-chaussée ; renvoie vrai s'il a été posé
+        const crown = (uc, w, b1, gy) => { if (!arched || b1 - gy - w / 2 < 0.9) return false; put('arch', uc, b1, SKIN, w, w); if (heads) put('mascaron', uc, b1 + 0.095 * w + 0.02, SKIN + 0.07); return true; };
         for (let i = 0; i < (openTop ? 0 : nb); i++) {
             const u0 = i ? i * bw : a, u1 = i === nb - 1 ? e : (i + 1) * bw, uc = (i + 0.5) * bw, pc = P(uc, 0, SKIN + 0.4);
             const gy = ground(pc[0], pc[2]) + 0.04, top = yGF - 0.62;
-            const isDoor = i === doorBay || (!shop && nb > 6 && i === (doorBay + 6) % nb);
+            const isDoor = !cygale && (i === doorBay || (!shop && nb > 6 && i === (doorBay + 6) % nb));
             if (top - gy < 1.9) { wall(gBuf, u0, u1, yBot, yGF, dark(0.70), tint); run = 0; continue; }
             if (isDoor) {
                 const w = Math.min(1.5, bw - 0.7), b1 = Math.min(top, gy + 3.05);
                 pierce(gBuf, u0, u1, yBot, yGF, uc - w / 2, uc + w / 2, gy, b1, 2, DOOR[Math.floor(R() * DOOR.length)]);
+                crown(uc, w, b1, gy);
                 run = 0; shop = shop && shopHue(); sign = (sign + 5) % SIGNS.length;
             } else if (shop) {
                 const w = bw - 0.62;
                 pierce(gBuf, u0, u1, yBot, yGF, uc - w / 2, uc + w / 2, gy, top, 1, shop);
-                // bandeau d'enseigne
-                addBox(C.paint, P, uc - w / 2 - 0.10, uc + w / 2 + 0.10, top - 0.06, top + 0.46, SKIN, SKIN + 0.11, shop, X, N);
-                if (run % 2 === 0 && w > 1.7) {
+                const cintre = crown(uc, w, top, gy), yS = cintre ? top - w / 2 - 0.38 : top + 0.03, dS = cintre ? 0.24 : SKIN + 0.125;
+                // bandeau d'enseigne (sous la naissance du cintre quand la baie est en arcade)
+                if (cintre) addBox(C.paint, P, uc - w / 2, uc + w / 2, yS - 0.04, yS + 0.39, GLASS + 0.02, 0.23, shop, X, N);
+                else addBox(C.paint, P, uc - w / 2 - 0.10, uc + w / 2 + 0.10, top - 0.06, top + 0.46, SKIN, SKIN + 0.11, shop, X, N);
+                if (cygale) addBox(C.paint, P, i * bw - 0.09, i * bw + 0.09, gy + 0.9, top - w / 2 + 0.1, SKIN, SKIN + 0.07, [0.55, 0.40, 0.14], X, N);
+                if (!cygale && run % 2 === 0 && w > 1.7) {
                     const v1 = 1 - (sign % 16) / 16, v0 = v1 - 1 / 16, s = Math.min(w / 2, 1.5), sc = shop[0] > 0.4 ? [0.10, 0.08, 0.06] : [0.95, 0.88, 0.70];
-                    C.sign.quad(P(uc - s, top + 0.03, SKIN + 0.125), P(uc + s, top + 0.03, SKIN + 0.125), P(uc + s, top + 0.38, SKIN + 0.125), P(uc - s, top + 0.38, SKIN + 0.125), N, [0, v0, 1, v0, 1, v1, 0, v1], sc);
+                    C.sign.quad(P(uc - s, yS, dS), P(uc + s, yS, dS), P(uc + s, yS + 0.35, dS), P(uc - s, yS + 0.35, dS), N, [0, v0, 1, v0, 1, v1, 0, v1], sc);
                 }
                 if (awn && top - gy > 2.9) {
                     const s = w / 2 + 0.05, yA = top - 0.10, yB = yA - 0.62, d1 = SKIN + 1.25, nA = [N[0] * 0.44, 0.9, N[2] * 0.44];
@@ -406,8 +474,13 @@ function buildBuilding(B, id, cell, ground) {
                 const w = Math.min(1.14, bw - 0.6), b0 = Math.max(gy + 0.95, B.b + 0.85), b1 = Math.max(b0 + 1.2, Math.min(top + 0.1, b0 + 2.1));
                 if (b1 > yGF - 0.2) { wall(gBuf, u0, u1, yBot, yGF, dark(0.70), tint); continue; }
                 pierce(gBuf, u0, u1, yBot, yGF, uc - w / 2, uc + w / 2, b0, b1, modern ? 3 : 0);
-                if (!modern) put('surround', uc, b0, SKIN, w / 1.12, b1 - b0);
+                if (!modern && !crown(uc, w, b1, b0)) put('surround', uc, b0, SKIN, w / 1.12, b1 - b0);
             }
+        }
+        if (cygale && L > 5) { // accrochée au garde-corps du balcon, au milieu de la façade courbe
+            const s = Math.min(L - 0.5, 9) / 2, c = L / 2, y = yGF + 0.16, d = SKIN + 0.90;
+            addBox(C.paint, P, c - s - 0.08, c + s + 0.08, y - 0.03, y + 0.68, d - 0.05, d, [0.045, 0.13, 0.10], X, N);
+            C.cygale.quad(P(c - s, y, d + 0.012), P(c + s, y, d + 0.012), P(c + s, y + 0.65, d + 0.012), P(c - s, y + 0.65, d + 0.012), N, [0, 0, 1, 0, 1, 1, 0, 1], [1, 1, 1]);
         }
         // Étage à pans de bois : encorbellement, poteaux, sablières, décharges, petites croisées
         const timberFloor = (fi, y, h, y1) => {
@@ -439,7 +512,7 @@ function buildBuilding(B, id, cell, ground) {
             if (openTop && y1 < party) return;
             if (!nb || (openTop && y < party + 0.2)) { wall(W, a, e, y, y1); return; }
             if (timber && !openTop) { timberFloor(fi, y, h, y1); return; }
-            const filant = longBal && fi === 0 && !openTop;
+            const filant = (longBal || cygale) && (fi === 0 || (place === 'strasbourg' && floors.length > 3 && fi === floors.length - 2)) && !openTop;
             for (let i = 0; i < nb; i++) {
                 const u0 = i ? i * bw : a, u1 = i === nb - 1 ? e : (i + 1) * bw, uc = (i + 0.5) * bw;
                 if (modern) {
@@ -460,9 +533,10 @@ function buildBuilding(B, id, cell, ground) {
                 if (b1 - b0 < 0.9 || w < 0.5) { wall(W, u0, u1, y, y1); continue; }
                 pierce(W, u0, u1, y, y1, uc - w / 2, uc + w / 2, b0, b1, 0);
                 put('surround', uc, b0, SKIN, w / 1.12, b1 - b0);
-                if (filant) { put('longSlab', uc, b0 - 0.03, SKIN, bw); put('longIron', uc, b0 - 0.01, SKIN, bw); }
+                if (heads && fi === 0) put('mascaron', uc, b1 + 0.12, SKIN + 0.06);
+                if (filant) { put('longSlab', uc, b0 - 0.03, SKIN, bw); put('longIron', uc, b0 - 0.01, SKIN, bw); if (corbels) for (const d of [-1, 1]) put('console', uc + d * (bw / 2 - 0.3), b0 - 0.19, SKIN); }
                 else if (!small || balMode > 0.55) {
-                    if (balMode > 0.18) { if (!small) put('slab', uc, b0 - 0.02, SKIN, 1); put('iron', uc, b0 - 0.01, small ? SKIN - 0.26 : SKIN, small ? 0.8 : 1, small ? 0.8 : 1); }
+                    if (balMode > 0.18) { if (!small) { put('slab', uc, b0 - 0.02, SKIN, 1); if (corbels) for (const d of [-1, 1]) put('console', uc + d * 0.63, b0 - 0.14, SKIN); } put('iron', uc, b0 - 0.01, small ? SKIN - 0.26 : SKIN, small ? 0.8 : 1, small ? 0.8 : 1); }
                 }
             }
             if (tower || (concrete && id % 2)) addBox(C.paint, P, a, e, y - 0.06, y + 0.05, SKIN - 0.02, SKIN + (tower ? 0.05 : 0.09), dark(tower ? 0.6 : 0.88), X, N); // nez de dalle
@@ -489,12 +563,13 @@ function buildBuilding(B, id, cell, ground) {
             if (hasDormers) for (let i = 0; i < nb; i++) {
                 if (bw < 1.9) break;
                 const uc = (i + 0.5) * bw, y = g + 0.28;
+                if (window._roofsReady) { const q = P(uc, 0, -0.5), w = P(uc, 0, -1.2); if (!isSteepRoof(q[0], q[2]) || !isSteepRoof(w[0], w[2])) continue; }
                 put('dormer', uc, y, -0.12);
                 C.open.quad(P(uc - 0.48, y + 0.14, -0.22), P(uc + 0.48, y + 0.14, -0.22), P(uc + 0.48, y + 1.55, -0.22), P(uc - 0.48, y + 1.55, -0.22), N, [0, 0, 1, 0, 1, 1, 0, 1], [1, 1, 1], [1, 1, 1], [R() * 0.98, R(), 0.96, 1.41]);
             }
         }
     }
-    if (B.r) buildMansard(B, cell);
+    if (B.r && !window._roofsReady) buildMansard(B, cell);
 }
 
 /** Brisis d'ardoise + terrasson de zinc sur les immeubles dont la tuile n'a qu'un toit plat. */
@@ -563,7 +638,7 @@ export async function loadNantesFacades(root, ground, zones = ['graslin', 'centr
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
             data.buildings.forEach((b, i) => {
-                if (b.e.every(([a, c, d, e]) => insideCastle((a + d) / 2, (c + e) / 2))) return;
+                if (b.e.every(([a, c, d, e]) => insideLandmark((a + d) / 2, (c + e) / 2))) return;
                 const [x0, z0, x1, z1] = b.e[0], x = (x0 + x1) / 2, z = (z0 + z1) / 2, ci = Math.floor(x / CELL), cj = Math.floor(z / CELL), key = `${ci}_${cj}`;
                 let c = cells.get(key);
                 if (!c) cells.set(key, c = { key, x: (ci + 0.5) * CELL, z: (cj + 0.5) * CELL, list: [], group: null, busy: false });
@@ -611,7 +686,7 @@ export function updateNantesFacades(x, z, hour) {
     if (!_f.cells.length) return;
     const w = getDayWeights(hour), q = getQuality();
     _f.night.value = Math.min(1, w.night + w.golden * 0.55); _f.day.value = w.day;
-    if (_f.mats) _f.mats.sign.emissiveIntensity = _f.night.value * 1.6;
+    if (_f.mats) { _f.mats.sign.emissiveIntensity = _f.night.value * 1.6; _f.mats.cygale.emissiveIntensity = _f.night.value * 0.9; }
     if (Math.hypot(x - _f.lastX, z - _f.lastZ) < 8 && q.dist === _f.lastDist) return;
     _f.lastX = _f.px = x; _f.lastZ = _f.pz = z; _f.lastDist = q.dist;
     const see = 400 * Math.max(0.6, q.dist), want = [];

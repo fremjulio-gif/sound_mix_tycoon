@@ -2,7 +2,7 @@ import { THREE } from '../core/libs.js';
 import { getPaving } from './city-materials.js';
 import { setupMaterialForCsm } from './city-postfx.js';
 import { setMonumentNight, tickMonumentWater } from './monument-kit.js';
-import { buildBiscuitTower, buildBourse, buildCastle, buildCathedral, buildCrane, buildFountain, buildNefs, buildTheatre } from './monuments-detail.js';
+import { buildBiscuitTower, buildBourse, buildCastle, buildCathedral, buildCrane, buildFountain, buildNefs, buildPommeraye, buildSaintNicolas, buildStation, buildTheatre } from './monuments-detail.js';
 import { buildTour, setTourNight } from './tour-bretagne.js';
 
 export const NANTES_ORIGIN_L93 = Object.freeze({ x: 355250.0, y: 6689100.0 });
@@ -267,38 +267,6 @@ export function constrainToBridgeDeck(x, z, radius = 0.8) {
     return { x, z };
 }
 
-function buildPassagePommeraye(root, getTerrainY) {
-    const pos = { x: -157.0, z: -118.0 };
-    const y0 = getTerrainY(pos.x, pos.z);
-    const g = new THREE.Group();
-    g.position.set(pos.x, y0, pos.z);
-    g.rotation.y = 0.58;
-
-    const tuffeau = new THREE.MeshStandardMaterial({
-        map: getMonumentStoneTexture('#e6dec9', '#c4baa4'), roughness: 0.78
-    });
-    const ironMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.42, metalness: 0.65 });
-    const skylightMat = new THREE.MeshStandardMaterial({
-        color: '#fef08a', emissive: '#f59e0b', emissiveIntensity: 0.35, transparent: true, opacity: 0.68, roughness: 0.16, metalness: 0.45
-    });
-
-    const wingL = new THREE.Mesh(new THREE.BoxGeometry(7.2, 13.5, 32), tuffeau); wingL.position.set(-7.0, 6.5, 0);
-    const wingR = wingL.clone(); wingR.position.x = 7.0;
-    const vault = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 31.5, 16, 1, false, 0, Math.PI), skylightMat);
-    vault.rotation.z = Math.PI * 0.5;
-    vault.rotation.y = Math.PI * 0.5;
-    vault.position.set(0, 12.6, 0);
-    g.add(wingL, wingR, vault);
-    for (let z = -14; z <= 14; z += 7) {
-        const rib = new THREE.Mesh(new THREE.TorusGeometry(5.7, 0.22, 6, 16, Math.PI), ironMat);
-        rib.position.set(0, 12.6, z);
-        g.add(rib);
-    }
-    registerMonumentGroup(g, root);
-    pushCol(pos.x, pos.z, 11, 16);
-    return pos;
-}
-
 export function buildNantesMonuments(root, getTerrainY, water = null) {
     const env = { ground: getTerrainY, water, push: pushCol, light: (b) => _monumentAviationLights.push(b) };
     _monumentColliders.length = 0;
@@ -316,7 +284,9 @@ export function buildNantesMonuments(root, getTerrainY, water = null) {
         placeRoyale: buildFountain(root, env),
         operaGraslin: buildTheatre(root, env),
         palaisBourse: buildBourse(root, env),
-        passagePommeraye: buildPassagePommeraye(root, getTerrainY)
+        passagePommeraye: buildPommeraye(root, env),
+        saintNicolas: buildSaintNicolas(root, env),
+        gare: buildStation(root, env)
     };
 
     _elephantGroup = placed.nefs.elephant;

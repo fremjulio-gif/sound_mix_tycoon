@@ -7,7 +7,8 @@ import { addGroundDetail, getPaving, makeLawnMaterial } from './city-materials.j
 import { loadWaterEdge, shoreDistance, waterUniforms } from './water-edge.js';
 import { buildNantesTrees, updateNantesTrees } from './nantes-trees.js';
 import { buildTramStations, updateTramStations } from './tram-stations.js';
-import { insideCastle } from './monuments-detail.js';
+import { insideLandmark } from './monuments-detail.js';
+import { areRoofsReady, loadNantesRoofs, stripTileRoofs, updateNantesRoofs } from './nantes-roofs.js';
 import { loadSurfaces, makeWaterMaterial, surfacesReady, updateSurfaces, varyRoofs } from './city-surfaces.js';
 import { areStreetsReady, loadNantesStreets, roadDrop, roadMaskUniforms, updateNantesStreets } from './nantes-streets.js';
 import { loadNantesFacades, updateNantesFacades } from './nantes-facades.js';
@@ -1868,6 +1869,7 @@ function pumpTileLoadQueue() {
                     grp.traverse(obj => {
                         if (obj.isMesh) {
                             const name = obj.material && obj.material.name;
+                            obj.userData.mat = name; // les matériaux de la bibliothèque n'ont pas de nom
                             if (name && matLib[name]) obj.material = matLib[name];
                             if (GROUND_MATS.has(name)) faceUp(obj.geometry);
                             if (name === 'mat_park') obj.userData.park = true; // remplacées par la pelouse peinte dans le sol
@@ -1915,9 +1917,9 @@ const _cv = new THREE.Vector3();
 function clearCastleTiles(grp) {
     grp.updateMatrixWorld(true);
     grp.traverse((o) => {
-        const name = o.isMesh && o.material && o.material.name, g = o.geometry; if (!name || GROUND_MATS.has(name) || name === 'mat_water' || !g.index) return;
+        const name = o.isMesh && (o.userData.mat || o.material.name), g = o.geometry; if (!name || GROUND_MATS.has(name) || name === 'mat_water' || !g.index) return;
         const P = g.attributes.position, ix = g.index.array, keep = []; let cut = 0;
-        for (let i = 0; i < ix.length; i += 3) { let x = 0, z = 0; for (let k = 0; k < 3; k++) { _cv.fromBufferAttribute(P, ix[i + k]).applyMatrix4(o.matrixWorld); x += _cv.x / 3; z += _cv.z / 3; if (k === 0 && Math.hypot(_cv.x - 615.9, _cv.z + 361.7) > 140) { x = 1e6; break; } } if (x < 1e5 && insideCastle(x, z)) cut++; else keep.push(ix[i], ix[i + 1], ix[i + 2]); }
+        for (let i = 0; i < ix.length; i += 3) { let x = 0, z = 0; for (let k = 0; k < 3; k++) { _cv.fromBufferAttribute(P, ix[i + k]).applyMatrix4(o.matrixWorld); x += _cv.x / 3; z += _cv.z / 3; if (k === 0 && Math.hypot(_cv.x - 615.9, _cv.z + 361.7) > 140 && Math.hypot(_cv.x + 5.5, _cv.z + 325) > 70 && Math.hypot(_cv.x + 160, _cv.z + 103) > 75) { x = 1e6; break; } } if (x < 1e5 && insideLandmark(x, z)) cut++; else keep.push(ix[i], ix[i + 1], ix[i + 2]); }
         if (cut) o.geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(keep), 1));
     });
 }
@@ -2101,7 +2103,7 @@ export function buildCityWorld(scene) {
             loadSurfaces(root, manifest.mnt);
             loadWaterEdge(root, landHeight);
             loadNantesStreets(root, deckHeight, _terrainMat, _terrainMesh, _terrainTint).then(hideTileRoads);
-            loadNantesFacades(root, deckHeight);
+            loadNantesRoofs(root).finally(() => loadNantesFacades(root, deckHeight));
 
             _tileRecords.clear();
             for (const tm of (manifest.tiles || [])) {
@@ -2226,6 +2228,8 @@ export function updateCityEnvironment(tSec, playerPos) {
         updateNantesFacades(cam.x, cam.z, hr);
         updateNantesStreets(cam.x, cam.z, _rainIntensity, tSec);
         updateSurfaces(cam, hr, tSec, _rainIntensity);
+        updateNantesRoofs(cam.x, cam.z);
+        if (areRoofsReady() && _tileContainer) for (const g of _tileContainer.children) if (!g.userData.roofsOff) { g.userData.roofsOff = true; stripTileRoofs(g); }
         if (surfacesReady() && _tileContainer) for (const g of _tileContainer.children) if (!g.userData.parkOff) { g.userData.parkOff = true; g.traverse((o) => { if (o.userData.park) o.visible = false; }); }
         updateTramStations(hr, cam.x, cam.z);
         updateNantesTrees(cam.x, cam.z, getQuality().dist);

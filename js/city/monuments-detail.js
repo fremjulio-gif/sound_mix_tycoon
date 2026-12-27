@@ -148,3 +148,123 @@ export function buildBiscuitTower(root, env) {
     k.box(19, b, 3, 28, 9.4 - b, 13, M.TUFF); k.cornice(rect(19, 3, 28, 13), 9.1, 0.5, 0.35); k.gable(19, 3, 28.8, 14, 9.6, 14.6, 0, M.SLATE); for (let q = 0; q < 8; q++) { const x = 7 + q * 3.45; for (const [z, ry] of [[9.5, 0], [-3.5, PI]]) { k.open(x, 1.2, z, 1.6, 2.7, ry, O.SASH); k.open(x, 5.4, z, 1.5, 2.5, ry, O.SASH); k.box(x, 4.1, z, 2.1, 0.22, 0.34, M.TUFF); } } for (const x of [12, 25]) { k.box(x, 11, 3, 1.4, 5.2, 0.9, M.BRICK); }
     place(root, k, X, y0, Z, 'TourBiscuits'); env.push(X, Z, 5.3, 5.3); env.push(X + 19, Z + 3, 14.2, 6.7); return { x: X, z: Z };
 }
+
+// --- Basilique Saint-Nicolas (néogothique, flèche de 85 m), sur son emprise IGN -----------------------------------------------
+export function buildSaintNicolas(root, env) {
+    const X = -5.5, Z = -320, y0 = env.ground(X, -282), k = new Kit(), b = -4;
+    // repère : +Z vers la tour (sud), -Z vers l'abside ; nef x ±5.6
+    const nave = 5.6, aisle = 15.6, eave = 21.5, wall = 13;
+    k.box(0, b, 4.5, nave * 2, eave - b, 54, M.TUFF); k.gable(0, 4.5, 54.6, nave * 2 + 1, eave, eave + 9, PI / 2, M.SLATE);
+    k.cornice(rect(0, 4.5, nave * 2, 54), eave - 0.4, 0.55, 0.4); k.rail(rect(0, 4.5, nave * 2 + 0.8, 54.8), eave + 0.15, 1.2, C.TRACERY);
+    for (const e of [-1, 1]) {
+        k.box(e * (nave + aisle) / 2, b, 16.5, aisle - nave, wall - b, 29, M.TUFF);
+        k.quad([e * aisle, wall, 2], [e * aisle, wall, 31], [e * nave, wall + 4.6, 31], [e * nave, wall + 4.6, 2], M.SLATE, 0, null, 0, 0, [0, 1, 0]);
+        k.cornice(rect(e * (nave + aisle) / 2, 16.5, aisle - nave, 29), wall - 0.35, 0.45, 0.32);
+        for (let z = 4.5; z <= 30; z += 5.4) {
+            const px = e * (aisle + 0.7); k.box(px, b, z, 1.4, 12 - b, 1.3, M.TUFF); k.pinnacle(e * (aisle + 0.5), z, 12, 5.4, 0.9);
+            k.tube([[e * aisle, 13.6, z], [e * (nave + 2.5), 17.6, z], [e * nave, 19.6, z]], 0.3, M.TUFF, 6); k.pinnacle(e * (nave + 0.2), z, eave, 3.4, 0.55);
+            if (z < 28) { k.open(e * aisle, 3.0, z + 2.7, 2.5, 8.2, e * PI / 2, O.GOTHIC); k.arch(e * aisle, 3.0, z + 2.7, 2.8, 5.8, e * PI / 2, 0.14, M.TUFF, true, 0.04, 5); k.open(e * nave, 14.8, z + 2.7, 2.7, 6.0, e * PI / 2, O.GOTHIC); }
+        }
+        // bras du transept et leurs pignons
+        k.box(e * 11, b, -8, 11.5, 20 - b, 11, M.TUFF); k.gable(e * 11, -8, 12, 11.8, 20, 28, 0, M.SLATE);
+        k.open(e * 16.75, 6.5, -8, 6.2, 12.5, e * PI / 2, O.GOTHIC); k.arch(e * 16.75, 6.5, -8, 6.7, 7.2, e * PI / 2, 0.22, M.TUFF, true, 0.05); for (const dz of [-6, 6]) { k.box(e * 16.6, b, -8 + dz, 1.6, 22 - b, 1.6, M.TUFF); k.pinnacle(e * 16.6, -8 + dz, 22, 6.5, 1.0); }
+        k.open(e * 16.75, 22.0, -8, 2.2, 2.2, e * PI / 2, O.GOTHIC);
+    }
+    // chœur et abside à chapelles rayonnantes (au nord)
+    k.box(0, b, -29, nave * 2, eave - b, 13.5, M.TUFF); k.gable(0, -29, 13.8, nave * 2 + 1, eave, eave + 9, PI / 2, M.SLATE);
+    k.lathe(0, -35.6, [[nave, b], [nave, eave]], M.TUFF, 9, 0, PI, 2 * PI); k.lathe(0, -35.6, [[nave + 0.5, eave], [0.05, eave + 9]], M.SLATE, 9, 0, PI, 2 * PI);
+    k.lathe(0, -30, [[15.4, b], [15.4, 10.5], [15.8, 10.8]], M.TUFF, 12, 0, PI, 2 * PI); k.lathe(0, -30, [[15.8, 10.8], [nave + 0.8, 15]], M.SLATE, 12, 0, PI, 2 * PI);
+    for (let q = 0; q < 7; q++) { const a = PI + (q + 0.5) / 7 * PI, c = Math.cos(a), s = Math.sin(a); k.open(c * 15.2, 2.4, -30 + s * 15.2, 2.4, 6.8, PI / 2 - a, O.GOTHIC, M.OPEN, 0.3); k.box(Math.cos(a + PI / 14) * 16, b, -30 + Math.sin(a + PI / 14) * 16, 1.1, 11 - b, 1.1, M.TUFF, -a); k.pinnacle(Math.cos(a + PI / 14) * 16, -30 + Math.sin(a + PI / 14) * 16, 11, 4.4, 0.75); k.open(c * 5.45, 13.6, -35.6 + s * 5.45, 1.6, 6.2, PI / 2 - a, O.GOTHIC, M.OPEN, 0.18); }
+    // tour-porche et flèche à crochets : 85 m
+    const tz = 32.5, W = 5.6;
+    k.box(0, b, tz, W * 2, 47 - b, W * 2, M.TUFF);
+    for (const y of [15, 27, 46.4]) k.cornice(rect(0, tz, W * 2, W * 2), y, 0.6, 0.5);
+    for (const [ox, oz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { for (const [y, h, s] of [[b, 15 - b, 2.4], [15, 12, 2.0], [27, 20, 1.6]]) k.box(ox * W, y, tz + oz * W, s, h, s, M.TUFF); k.pinnacle(ox * W, tz + oz * W, 47, 15, 1.9); }
+    for (const [ry, ox, oz] of [[0, 0, 1], [PI, 0, -1], [PI / 2, 1, 0], [-PI / 2, -1, 0]]) { for (const d of [-2.2, 2.2]) { const x = ox * W + (oz ? d : 0), z = tz + oz * W + (ox ? d : 0); k.open(x, 30, z, 2.7, 13.5, ry, O.LOUVRE); k.arch(x, 30, z, 3.0, 10.5, ry, 0.18, M.TUFF, true, 0.06, 5); } k.open(ox * W, 17, tz + oz * W, 3.6, 8, ry, O.GOTHIC); }
+    k.quad([-4.6, 47, tz + W + 0.1], [4.6, 47, tz + W + 0.1], [0, 56, tz + W + 0.1], [0, 56, tz + W + 0.1], M.CUT, C.GABLE, [-4.6, 0, 4.6, 0, 0, 9, 0, 9], 9.2, 9, [0, 0, 1]);
+    k.open(0, 0.2, tz + W, 5.0, 8.6, 0, O.GOTHIC, M.TUFF); k.quad([-2.3, 0.2, tz + W + 0.12], [2.3, 0.2, tz + W + 0.12], [2.3, 5.4, tz + W + 0.12], [-2.3, 5.4, tz + W + 0.12], M.OPEN, O.RED, [-2.3, 0, 2.3, 0, 2.3, 5.2, -2.3, 5.2], 4.6, 5.2, [0, 0, 1]);
+    for (let q = 0; q < 6; q++) k.arch(0, 0.2, tz + W + 0.25 + q * 0.33, 5.4 + q * 0.62, 5.4 + q * 0.1, 0, 0.17, M.TUFF, true, 0, 6);
+    for (const s of [-1, 1]) for (let q = 0; q < 3; q++) k.statue(s * (2.75 + q * 0.34), 2.2, tz + W + 0.45 + q * 0.5, 1.8, M.TUFF, 0);
+    const spire = [[W * 0.95, 47], [W * 0.88, 50], [0.35, 82.5]]; k.lathe(0, tz, spire, M.TUFF, 8);
+    for (let q = 0; q < 8; q++) { const a = q / 8 * 6.28318; k.tube([[Math.cos(a) * W * 0.9, 50, tz + Math.sin(a) * W * 0.9], [Math.cos(a) * 0.4, 82.4, tz + Math.sin(a) * 0.4]], 0.17, M.TUFF, 5); for (let s = 1; s < 11; s++) { const t = s / 11, r = W * 0.9 * (1 - t) + 0.4 * t; k.ball(Math.cos(a) * (r + 0.18), 50 + t * 32.4, tz + Math.sin(a) * (r + 0.18), 0.22 - t * 0.08, 0.3, 0.22 - t * 0.08, M.TUFF, 5); } k.open(Math.cos(a + PI / 8) * 3.9, 56, tz + Math.sin(a + PI / 8) * 3.9, 0.9, 3.4, PI / 2 - a - PI / 8, O.LOUVRE, M.OPEN, 0.12); }
+    k.ball(0, 83, tz, 0.5, 0.6, 0.5, M.GOLD, 10); k.tube([[0, 83.2, tz], [0, 86, tz]], 0.09, M.GOLD, 6); k.tube([[-0.7, 85.2, tz], [0.7, 85.2, tz]], 0.08, M.GOLD, 6);
+    place(root, k, X, y0, Z, 'SaintNicolas'); collidePoly(env.push, X, Z, [[-17, -46], [17, -46], [17, 39], [-17, 39]]); return { x: X, z: Z };
+}
+
+// --- Passage Pommeraye : immeuble d'angle, portails sculptés aux deux issues et grande verrière -------------------------------------
+const POMMERAYE = [[-207, -127], [-207, -100], [-201, -99], [-193, -110], [-182, -100], [-159, -91], [-152, -82], [-141, -81], [-132, -81], [-116, -73], [-111, -88], [-129, -93], [-146, -109], [-147, -113], [-141, -108], [-142, -124], [-156, -127], [-162, -113], [-204, -132]];
+export function buildPommeraye(root, env) {
+    const X = -157, Z = -105, y0 = env.ground(X, -75), k = new Kit(), P = POMMERAYE.map(([x, z]) => [x - X, z - Z]), H = 17.4, b = -4;
+    k.walls(P, b, H, M.TUFF); k.cornice(P, H - 0.35, 0.65, 0.5, M.TUFF, 0.7); k.cornice(P, 4.9, 0.4, 0.3);
+    const signed = P.reduce((s, [x, z], i) => { const [a, c] = P[(i + 1) % P.length]; return s + x * c - a * z; }, 0);
+    P.forEach((p, i) => {
+        const q = P[(i + 1) % P.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 3.4) return;
+        const s = Math.sign(signed), nx = (q[1] - p[1]) / L * s, nz = -(q[0] - p[0]) / L * s, ry = dirY(nx, nz), n = Math.floor((L - 1) / 2.7);
+        for (let c = 0; c < n; c++) { const t = (c + 0.5) / n, x = p[0] + (q[0] - p[0]) * t, z = p[1] + (q[1] - p[1]) * t;
+            k.open(x, 0.3, z, 2.1, 4.0, ry, O.FOYER); for (let f = 0; f < 3; f++) { const y = 5.9 + f * 3.8; k.open(x, y, z, 1.25, 2.6, ry, O.SASH); k.box(x + nx * 0.18, y + 2.65, z + nz * 0.18, 1.7, 0.22, 0.34, M.TUFF, ry); } }
+    });
+    // les deux issues monumentales : trois arches, statues, fronton à horloge
+    for (const [a, c] of [[[-207, -127], [-207, -100]], [[-116, -73], [-111, -88]]]) {
+        const ax = a[0] - X, az = a[1] - Z, cx = c[0] - X, cz = c[1] - Z, L = Math.hypot(cx - ax, cz - az), mx = (ax + cx) / 2, mz = (az + cz) / 2; let nx = (cz - az) / L, nz = -(cx - ax) / L;
+        const inside = (x, z) => { let k2 = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > z) !== (P[j][1] > z) && x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) k2 = !k2; return k2; };
+        if (inside(mx + nx, mz + nz)) { nx = -nx; nz = -nz; }
+        const ry = dirY(nx, nz), tx = Math.cos(ry), tz = -Math.sin(ry), at = (u, o) => [mx + tx * u + nx * o, mz + tz * u + nz * o];
+        let [x, z] = at(0, 0.35); k.box(x, b, z, 11.4, 15.6 - b, 0.5, M.TUFF, ry);
+        for (const u of [-3.7, 0, 3.7]) { const w = u ? 2.6 : 3.4, sp = u ? 4.4 : 5.4; [x, z] = at(u, 0.62); k.open(x, 0.1, z, w, sp + w / 2, ry, O.ROUND, M.TUFF, 0.01); k.open(x, 0.1, z, w - 0.5, sp, ry, O.FOYER, M.OPEN, 0.05); k.arch(x, 0.1, z, w + 0.2, sp, ry, 0.22, M.TUFF, false, 0.06, 6); k.open(x, 8.4, z, w - 0.6, 3.9, ry, O.ROUND, M.OPEN, 0.05); k.arch(x, 8.4, z, w - 0.35, 2.9, ry, 0.15, M.TUFF, false, 0.08, 5); }
+        for (const u of [-5.4, -1.85, 1.85, 5.4]) { [x, z] = at(u, 0.85); k.column(x, z, 0.1, 7.2, 0.24, 2, ry); k.box(x, 7.2, z, 0.75, 0.5, 0.7, M.TUFF, ry); k.statue(x, 7.7, z, 2.1, M.MARBLE, ry, u > 0 ? 1 : 0); k.column(x, z, 10.2, 13.6, 0.17, 1, ry); }
+        [x, z] = at(0, 0.7); k.box(x, 13.6, z, 11.8, 0.7, 0.9, M.TUFF, ry); k.box(x, 7.0, z, 11.6, 0.3, 0.8, M.TUFF, ry);
+        const g = (u, y, o) => { const [gx, gz] = at(u, o); return [gx, y, gz]; }; k.quad(g(-4.2, 14.3, 0.65), g(4.2, 14.3, 0.65), g(0, 17.9, 0.65), g(0, 17.9, 0.65), M.TUFF, 0, null, 0, 0, [nx, 0, nz]);
+        k.tube([g(-4.4, 14.3, 0.75), g(0, 18.1, 0.75), g(4.4, 14.3, 0.75)], 0.2, M.TUFF, 6); [x, z] = at(0, 0.72); k.tube([[x, 15.6, z], [x + nx * 0.16, 15.6, z + nz * 0.16]], 0.75, M.MARBLE, 20); k.tube([[x + nx * 0.18, 15.6, z + nz * 0.18], [x + nx * 0.2, 16.05, z + nz * 0.2]], 0.035, M.STEEL, 5); k.statue(x, 18.2, z, 1.9, M.MARBLE, ry, 1);
+    }
+    // grande verrière à deux pans au-dessus de la galerie
+    const ax = 0.89, az = 0.456; for (const [cx, cz, len, wid, y] of [[-163, -105, 24, 7.6, H + 2.2], [-135, -91, 30, 4.6, H + 1.0]]) {
+        const u = (s, t, h) => [cx - X + ax * s - az * t, h, cz - Z + az * s + ax * t];
+        for (const e of [-1, 1]) { k.quad(u(-len / 2, e * wid / 2, y), u(len / 2, e * wid / 2, y), u(len / 2, 0, y + wid * 0.3), u(-len / 2, 0, y + wid * 0.3), M.OPEN, O.FOYER, [-len / 2, 0, len / 2, 0, len / 2, 3.2, -len / 2, 3.2], len, 3.2, [-az * e, 1, ax * e]); }
+        for (const e of [-len / 2, len / 2]) k.quad(u(e, -wid / 2, y), u(e, wid / 2, y), u(e, 0, y + wid * 0.3), u(e, 0, y + wid * 0.3), M.OPEN, O.FOYER, [-wid / 2, 0, wid / 2, 0, 0, 2.4, 0, 2.4], wid, 2.4, [ax * Math.sign(e), 0, az * Math.sign(e)]);
+        k.tube([u(-len / 2, 0, y + wid * 0.3 + 0.05), u(len / 2, 0, y + wid * 0.3 + 0.05)], 0.11, M.LEAD, 6);
+    }
+    place(root, k, X, y0, Z, 'Pommeraye'); collidePoly(env.push, X, Z, P); return { x: X, z: Z };
+}
+
+// --- Gare : mezzanine de Rudy Ricciotti au-dessus des voies, piliers arborescents et toiture blanche ----------------------------------
+export function buildStation(root, env) {
+    const A = [1138, -481], B = [1171, -325], X = (A[0] + B[0]) / 2, Z = (A[1] + B[1]) / 2, y0 = env.ground(X, Z), k = new Kit(), L = Math.hypot(B[0] - A[0], B[1] - A[1]), ry = dirY(B[0] - A[0], B[1] - A[1]), W = 24;
+    k.at(0, 0, 0, ry); const floor = 7.4;
+    k.box(0, floor - 0.9, 0, W - 3, 0.9, L - 4, M.MARBLE, 0, M.FLOOR);
+    for (const e of [-1, 1]) { const x = e * (W / 2 - 1.6); for (let z = -L / 2 + 2; z < L / 2 - 5; z += 6) { k.open(x, floor, z + 3, 5.7, 4.1, e * PI / 2, O.FOYER); k.tube([[x, floor, z], [x, floor + 4.3, z]], 0.11, M.STEEL, 6); } k.rail([[e * (W / 2 - 1.4), -L / 2 + 2], [e * (W / 2 - 1.4), L / 2 - 2]], floor, 1.1, C.IRON, false); }
+    // toiture en coussins blancs, bord festonné
+    for (let z = -L / 2; z < L / 2 - 0.1; z += 8) { const zc = z + 4; for (const e of [-1, 1]) k.quad([e * (W / 2 + 1), floor + 4.5, z + 0.15], [e * (W / 2 + 1), floor + 4.5, z + 7.85], [0, floor + 6.6, z + 7.85], [0, floor + 6.6, z + 0.15], M.SAIL, 0, null, 0, 0, [0, 1, 0]); k.lathe(0, zc, [[2.6, floor + 6.45], [1.8, floor + 7.05], [0.05, floor + 7.3]], M.MARBLE, 14, 0, 0, 6.29, 3.4, 1.4); k.tube([[-W / 2 - 1, floor + 4.5, z], [0, floor + 6.65, z], [W / 2 + 1, floor + 4.5, z]], 0.16, M.MARBLE, 6); }
+    for (const e of [-1, 1]) k.box(e * (W / 2 + 0.8), floor + 4.25, 0, 0.8, 0.32, L, M.MARBLE);
+    // piliers « arbres » : un tronc qui se ramifie sous la dalle
+    for (let z = -L / 2 + 10; z <= L / 2 - 10; z += 17) for (const e of [-1, 1]) { const x = e * 6.6; k.tube([[x, -0.4, z], [x, 2.6, z]], (t) => 0.62 - 0.2 * t, M.MARBLE, 10); for (const [dx, dz] of [[-3.2, -4.6], [3.2, -4.6], [-3.2, 4.6], [3.2, 4.6]]) k.tube([[x, 2.3, z], [x + dx * 0.45, 4.2, z + dz * 0.45], [x + dx, floor - 0.85, z + dz]], (t) => 0.34 - 0.18 * t, M.MARBLE, 7); }
+    // escaliers d'accès aux deux bouts
+    for (const e of [-1, 1]) for (let q = 0; q < 22; q++) k.box(0, -0.5, e * (L / 2 - 2 + (22 - q) * 0.34), 7, 0.5 + (q + 1) * floor / 22, 0.34, M.GREY, 0, M.FLOOR);
+    // voies ferrées et ballast sous la mezzanine
+    k.at(); const g = place(root, k, X, y0, Z, 'Gare');
+    const v = new Kit(), ux = 0.962, uz = -0.272;
+    for (let n = -4; n <= 4; n++) {
+        const off = n * 9.5, pts = [];
+        for (let s = -135; s <= 215; s += 14) { const x = X + ux * s - uz * off, z = Z + uz * s + ux * off; if (x < 1395) pts.push([x - X, env.ground(x, z) - y0, z - Z]); }
+        for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], c = pts[i], p = (q, o, h) => [q[0] - uz * o, q[1] + h, q[2] + ux * o];
+            v.quad(p(a, -2.4, 0.06), p(c, -2.4, 0.06), p(c, 2.4, 0.06), p(a, 2.4, 0.06), M.GREY, 0, null, 0, 0, [0, 1, 0]);
+            for (let t = 0; t < 1; t += 0.05) { const m = [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t, a[2] + (c[2] - a[2]) * t]; v.quad(p(m, -1.3, 0.1), [p(m, -1.3, 0.1)[0] + ux * 0.26, p(m, -1.3, 0.1)[1], p(m, -1.3, 0.1)[2] + uz * 0.26], [p(m, 1.3, 0.1)[0] + ux * 0.26, p(m, 1.3, 0.1)[1], p(m, 1.3, 0.1)[2] + uz * 0.26], p(m, 1.3, 0.1), M.BRICK, 0, null, 0, 0, [0, 1, 0]); }
+            for (const o of [-0.75, 0.75]) v.tube([p(a, o, 0.2), p(c, o, 0.2)], 0.055, M.STEEL, 4); }
+    }
+    place(root, v, X, y0, Z, 'Voies_SNCF');
+    for (let z = -L / 2 + 10; z <= L / 2 - 10; z += 17) for (const e of [-1, 1]) { const c = Math.cos(ry), s = Math.sin(ry); env.push(X + e * 6.6 * c + z * s, Z - e * 6.6 * s + z * c, 0.8, 0.8); }
+    return { x: X, z: Z };
+}
+
+/** Emprises entièrement remplacées (tuiles, façades) en plus du château. */
+export function insideLandmark(x, z) { return (x > -23 && x < 13 && z > -369 && z < -281) || insidePommeraye(x, z) || insideCastle(x, z); }
+// emprise du passage, élargie de 1,5 m pour attraper les murs posés sur son contour
+function insidePommeraye(x, z) {
+    if (x < -209 || x > -109 || z < -134 || z > -71) return false;
+    let inside = false;
+    for (let i = 0, j = POMMERAYE.length - 1; i < POMMERAYE.length; j = i++) {
+        const [ax, az] = POMMERAYE[i], [bx, bz] = POMMERAYE[j], dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+        if (Math.hypot(x - ax - dx * t, z - az - dz * t) < 1.5) return true;
+        if ((az > z) !== (bz > z) && x < dx * (z - az) / dz + ax) inside = !inside;
+    }
+    return inside;
+}
