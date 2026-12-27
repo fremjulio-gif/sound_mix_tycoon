@@ -14,7 +14,7 @@ const ROOT = path.resolve(import.meta.dirname, '..'), RAW = path.join(ROOT, 'raw
 const read = (f) => JSON.parse(fs.readFileSync(path.join(RAW, f), 'utf8')), feats = (d) => (Array.isArray(d) ? d : d.features);
 /** Emprises remplacées par un modèle détaillé : [x, z, rayon]. */
 /** Immeubles remplacés par un monument modélisé à la main : [x, z, rayon, natures IGN concernées]. */
-export const LANDMARK_CLEAR = [[615.9, -361.7, 100, ['Château', 'Tour, donjon']], [-6, -322, 30, null]];
+export const LANDMARK_CLEAR = [[615.9, -361.7, 100, ['Château', 'Tour, donjon']], [-6, -322, 30, null], [-496, 803, 14, null], [-467, 863, 12, null], [-824, 700, 8, null]];
 
 // --- Relevé laser : 4 x 4 dalles de 700 m à 0,5 m, ligne 0 au nord ----------------------------------------------------------
 const N = 5600, PX = 0.5, G = new Float32Array(N * N);

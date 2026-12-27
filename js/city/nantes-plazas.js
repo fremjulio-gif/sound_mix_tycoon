@@ -1,3 +1,4 @@
+import { addCircle } from './obstacles.js';
 import { THREE } from '../core/libs.js';
 import { setupMaterialForCsm } from './city-postfx.js';
 import { addGroundDetail, getPaving } from './city-materials.js';
@@ -250,7 +251,7 @@ function addCafeCluster(parent, cx, cz, getTerrainY, count, radius, parasolHex, 
         const ang = (i / count) * Math.PI * 2 + 0.35;
         const tx = cx + Math.cos(ang) * radius;
         const tz = cz + Math.sin(ang) * radius;
-        const gy = getTerrainY(tx, tz) - 0.02;
+        const gy = getTerrainY(tx, tz) - 0.02; addCircle(tx, tz, 0.75, 2.6);
         const t = new THREE.Mesh(tableGeo, mats.marble); t.position.set(tx, gy + 0.74, tz);
         const p = new THREE.Mesh(pedGeo, mats.iron); p.position.set(tx, gy + 0.36, tz);
         t.castShadow = true; t.receiveShadow = true; p.castShadow = true; p.receiveShadow = true;
@@ -268,6 +269,7 @@ function addCafeCluster(parent, cx, cz, getTerrainY, count, radius, parasolHex, 
 }
 
 function addWallaceFountain(parent, x, z, getTerrainY, mats) {
+    addCircle(x, z, 0.5, 2.8);
     const gy = getTerrainY(x, z) - 0.02;
     const grp = new THREE.Group();
     grp.position.set(x, gy, z);
@@ -375,7 +377,7 @@ export function buildNantesPlazas(root, getTerrainY) {
         _guinguetteMat = new THREE.MeshBasicMaterial({ color: '#fde68a' });
         const polePts = [[cx - 12, cz - 10], [cx + 12, cz - 10], [cx + 12, cz + 10], [cx - 12, cz + 10]];
         polePts.forEach(([px, pz], idx) => {
-            const gy = getTerrainY(px, pz) - 0.02;
+            const gy = getTerrainY(px, pz) - 0.02; addCircle(px, pz, 0.1, 4.4);
             const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 4.4, 6), mats.iron);
             p.position.set(px, gy + 2.2, pz); p.castShadow = true; _plazaGroup.add(p);
             const nxt = polePts[(idx + 1) % polePts.length];
@@ -461,7 +463,7 @@ export function buildNantesPlazas(root, getTerrainY) {
 
         // Octagonal Nantes Glass-and-Iron Kiosk at Place du Commerce
         const kx = comX + 8, kz = comZ - 8;
-        const kGy = getTerrainY(kx, kz);
+        const kGy = getTerrainY(kx, kz); addCircle(kx, kz, 3.4, 5.5);
         const kBase = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.5, 0.35, 8), mats.stone); kBase.position.set(kx, kGy + 0.17, kz);
         const kPlinth = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 2.85, 1.05, 8), mats.wallaceGreen); kPlinth.position.set(kx, kGy + 0.85, kz);
         const kCounter = new THREE.Mesh(new THREE.CylinderGeometry(2.95, 2.95, 0.10, 8), mats.marble); kCounter.position.set(kx, kGy + 1.38, kz);
@@ -511,11 +513,11 @@ export function buildNantesPlazas(root, getTerrainY) {
         _jdpFountainJet = new THREE.Mesh(new THREE.ConeGeometry(0.42, 3.6, 10), new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.46 }));
         _jdpFountainJet.position.set(jx, jGy + 2.0, jz);
         pondRim.castShadow = true; pondRim.receiveShadow = true; pondWater.receiveShadow = true;
-        _plazaGroup.add(pondRim, pondWater, _jdpFountainJet);
+        _plazaGroup.add(pondRim, pondWater, _jdpFountainJet); addCircle(jx, jz, 9.0, 0.8);
 
         // White Cast-Iron & Glass Palm Conservatory (Serre du Jardin des Plantes)
         const sx = jx + 28, sz = jz - 32;
-        const sGy = getTerrainY(sx, sz);
+        const sGy = getTerrainY(sx, sz); for (let q = -9; q <= 9; q += 3.6) addCircle(sx + q, sz, 5.8, 10);
         const sBase = new THREE.Mesh(new THREE.BoxGeometry(24, 1.4, 12), mats.stone); sBase.position.set(sx, sGy + 0.7, sz);
         const sHall = new THREE.Mesh(new THREE.BoxGeometry(22.5, 5.2, 10.6), mats.glassWhite); sHall.position.set(sx, sGy + 4.0, sz);
         const sDome = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.5, 22.8, 12, 1, false, 0, Math.PI), mats.glassWhite);

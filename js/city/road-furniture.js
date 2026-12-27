@@ -1,3 +1,4 @@
+import { addCircle } from './obstacles.js';
 import { THREE } from '../core/libs.js';
 import { getQuality } from '../core/quality.js';
 import { setupMaterialForCsm } from './city-postfx.js';
@@ -11,6 +12,8 @@ const RED = new THREE.Color(3.2, 0.10, 0.05), AMBER = new THREE.Color(3.0, 1.25,
 function lightState(yaw) { const c = (_f.t + (Math.abs(Math.sin(yaw)) > 0.707 ? 17 : 0)) % 34; return c < 13 ? 2 : (c < 15.5 ? 1 : 0); }
 
 /** Distance au feu rouge ou orange qui s'adresse à un véhicule, ou null. */
+/** Poteaux d'arrêt de bus, pour que les TempoBus s'y arrêtent. */
+export const busStops = () => (_f.busStops || []);
 export function redLightAhead(x, z, fx, fz) {
     if (!_f.ready) return null; let best = null; const i = Math.floor(x / G), j = Math.floor(z / G);
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const s of _f.grid.get(`${i + a}_${j + b}`) || []) { const dx = s[0] - x, dz = s[1] - z, f = dx * fx + dz * fz; if (f < 1.5 || f > 24 || Math.abs(dx * fz - dz * fx) > 7 || Math.sin(s[2]) * fx + Math.cos(s[2]) * fz > -0.75) continue; if (lightState(s[2]) !== 2 && (best === null || f < best)) best = f; }
@@ -37,17 +40,18 @@ function signs() {
 export function loadRoadFurniture(root, ground, furn) {
     const base = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.35 }), plate = new THREE.MeshStandardMaterial({ map: signs(), vertexColors: true, alphaTest: 0.5, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide }), lens = new THREE.MeshBasicMaterial({ color: '#ffffff' }), glass = new THREE.MeshStandardMaterial({ color: '#9fb6bd', roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.28, depthWrite: false });
     [base, plate].forEach(setupMaterialForCsm); const grey = '#80868a', dark = '#1a1d20', alu = '#9aa0a4';
-    const add = (list, step, far, meshes) => { const items = []; for (let i = 0; i < list.length; i += step) { const x = list[i], z = list[i + 1]; items.push({ x, z, y: ground(x, z) - Math.max(0, roadDrop(x, z)), yaw: step > 2 ? list[i + 2] : 0, ext: list[i + 3] }); } _f.sets.push({ items, far, near: [], meshes: meshes.map(([geo, mat, max, o = {}]) => { const m = new THREE.InstancedMesh(geo, mat, max); m.frustumCulled = false; m.count = 0; m.receiveShadow = !o.glow; m.castShadow = Boolean(o.shadow); m.userData.lodRegistered = true; m.name = o.name || 'Voirie'; root.add(m); return { m, max, ...o }; }) }); return _f.sets[_f.sets.length - 1]; };
+    const add = (list, step, far, meshes, solid = 0) => { const items = []; for (let i = 0; i < list.length; i += step) { const x = list[i], z = list[i + 1]; if (solid) addCircle(x, z, solid, 2.8); items.push({ x, z, y: ground(x, z) - Math.max(0, roadDrop(x, z)), yaw: step > 2 ? list[i + 2] : 0, ext: list[i + 3] }); } _f.sets.push({ items, far, near: [], meshes: meshes.map(([geo, mat, max, o = {}]) => { const m = new THREE.InstancedMesh(geo, mat, max); m.frustumCulled = false; m.count = 0; m.receiveShadow = !o.glow; m.castShadow = Boolean(o.shadow); m.userData.lodRegistered = true; m.name = o.name || 'Voirie'; root.add(m); return { m, max, ...o }; }) }); return _f.sets[_f.sets.length - 1]; };
     // Feu tricolore français : mât gris, caisson noir liseré de blanc, répétiteur à hauteur des yeux
-    _f.feux = add(furn.feux, 3, 230, [[merge([[rod(0.055, 3.45, 0, 0, 0), grey], [rod(0.10, 0.5, 0, 0, 0), dark], [box(0.44, 1.04, 0.03, 0, 2.98, 0.10), '#e8e8e4'], [box(0.38, 0.98, 0.05, 0, 2.98, 0.115), dark], [box(0.27, 0.86, 0.17, 0, 2.98, 0.20), dark], [box(0.13, 0.36, 0.09, 0, 1.52, 0.09), dark], ...[3.27, 2.98, 2.69].map((y) => [box(0.25, 0.02, 0.15, 0, y + 0.125, 0.35), dark])]), base, 90, { shadow: true, name: 'Feux' }]]);
+    _f.feux = add(furn.feux, 3, 230, [[merge([[rod(0.055, 3.45, 0, 0, 0), grey], [rod(0.10, 0.5, 0, 0, 0), dark], [box(0.44, 1.04, 0.03, 0, 2.98, 0.10), '#e8e8e4'], [box(0.38, 0.98, 0.05, 0, 2.98, 0.115), dark], [box(0.27, 0.86, 0.17, 0, 2.98, 0.20), dark], [box(0.13, 0.36, 0.09, 0, 1.52, 0.09), dark], ...[3.27, 2.98, 2.69].map((y) => [box(0.25, 0.02, 0.15, 0, y + 0.125, 0.35), dark])]), base, 90, { shadow: true, name: 'Feux' }]], 0.16);
     const L = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 16), lens, 90 * 6); L.frustumCulled = false; L.count = 0; L.setColorAt(0, RED); L.userData.lodRegistered = true; root.add(L); _f.lens = L;
     const post = (h) => [rod(0.032, h, 0, 0, 0, 8), alu];
-    add(furn.stops, 3, 170, [[merge([post(2.55)]), base, 40, {}], [merge([[face(0.72, 0, 2.28, 0.045), '#ffffff', [0, 0.5, 0.5]]]), plate, 40, { name: 'Stop' }]]);
-    add(furn.cedez, 3, 170, [[merge([post(2.5)]), base, 70, {}], [merge([[face(0.80, 0, 2.24, 0.045), '#ffffff', [0.5, 0.5, 0.5]]]), plate, 70, { name: 'Cedez' }]]);
+    add(furn.stops, 3, 170, [[merge([post(2.55)]), base, 40, {}], [merge([[face(0.72, 0, 2.28, 0.045), '#ffffff', [0, 0.5, 0.5]]]), plate, 40, { name: 'Stop' }]], 0.09);
+    add(furn.cedez, 3, 170, [[merge([post(2.5)]), base, 70, {}], [merge([[face(0.80, 0, 2.24, 0.045), '#ffffff', [0.5, 0.5, 0.5]]]), plate, 70, { name: 'Cedez' }]], 0.09);
     // Arrêt de bus : poteau et, là où il existe, abri vitré avec banc
+    _f.busStops = []; for (let i = 0; i < furn.bus.length; i += 5) _f.busStops.push([furn.bus[i], furn.bus[i + 1]]);
     add(furn.bus, 5, 200, [[merge([[rod(0.04, 2.75, 0, 0, 0), dark], [box(0.36, 0.62, 0.03, 0, 1.5, 0.05), '#e9e9e6']]), base, 30, { shadow: true }], [merge([[face(0.46, 0, 2.55, 0.05), '#ffffff', [0.5, 0, 0.5]], [face(0.46, 0, 2.55, -0.05), '#ffffff', [0.5, 0, 0.5]]]), plate, 30, {}],
-        [merge([[box(3.9, 0.09, 1.55, 2.6, 2.46, -0.35), dark], ...[0.75, 2.6, 4.45].map((x) => [box(0.07, 2.42, 0.07, x, 1.21, -1.02), dark]), [box(2.3, 0.05, 0.36, 2.4, 0.47, -0.78), '#7c5a3c'], [box(0.06, 0.45, 0.3, 1.5, 0.22, -0.78), dark], [box(0.06, 0.45, 0.3, 3.3, 0.22, -0.78), dark]]), base, 30, { shadow: true, only: true, name: 'Abribus' }], [merge([[box(3.7, 2.0, 0.012, 2.6, 1.28, -1.02), '#ffffff'], [box(0.012, 2.0, 1.1, 0.75, 1.28, -0.46), '#ffffff']]), glass, 30, { only: true }]]);
-    add(furn.potelets, 2, 120, [[merge([[rod(0.042, 1.02, 0, 0, 0, 8), '#24282b'], [rod(0.046, 0.10, 0, 0.86, 0, 8), '#dcdcd8'], [new THREE.SphereGeometry(0.044, 8, 4).translate(0, 1.02, 0), '#24282b']]), base, 700, { name: 'Potelets' }]]);
+        [merge([[box(3.9, 0.09, 1.55, 2.6, 2.46, -0.35), dark], ...[0.75, 2.6, 4.45].map((x) => [box(0.07, 2.42, 0.07, x, 1.21, -1.02), dark]), [box(2.3, 0.05, 0.36, 2.4, 0.47, -0.78), '#7c5a3c'], [box(0.06, 0.45, 0.3, 1.5, 0.22, -0.78), dark], [box(0.06, 0.45, 0.3, 3.3, 0.22, -0.78), dark]]), base, 30, { shadow: true, only: true, name: 'Abribus' }], [merge([[box(3.7, 2.0, 0.012, 2.6, 1.28, -1.02), '#ffffff'], [box(0.012, 2.0, 1.1, 0.75, 1.28, -0.46), '#ffffff']]), glass, 30, { only: true }]], 0.3);
+    add(furn.potelets, 2, 120, [[merge([[rod(0.042, 1.02, 0, 0, 0, 8), '#24282b'], [rod(0.046, 0.10, 0, 0.86, 0, 8), '#dcdcd8'], [new THREE.SphereGeometry(0.044, 8, 4).translate(0, 1.02, 0), '#24282b']]), base, 700, { name: 'Potelets' }]], 0.09);
     add(furn.avaloirs, 3, 70, [[merge([[box(0.34, 0.012, 0.52, 0, 0.004, 0), '#15171a'], ...[-0.18, -0.06, 0.06, 0.18].map((z) => [box(0.30, 0.012, 0.035, 0, 0.012, z), '#3a3e42'])]), base, 60, {}]]);
     for (const s of _f.feux.items) { const k = `${Math.floor(s.x / G)}_${Math.floor(s.z / G)}`; if (!_f.grid.has(k)) _f.grid.set(k, []); _f.grid.get(k).push([s.x, s.z, s.yaw]); }
     _f.ready = true;

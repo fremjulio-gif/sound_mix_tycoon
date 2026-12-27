@@ -1,6 +1,7 @@
 import { THREE } from '../core/libs.js';
-import { addGroundDetail, getPaving } from './city-materials.js';
+import { addGroundDetail, applyScan, getPaving } from './city-materials.js';
 import { setupMaterialForCsm } from './city-postfx.js';
+import { buildBoats } from './boats.js';
 
 /** Bord de l'eau : distance signée à la rive (m, > 0 dans l'eau) lue dans water.png, et murs de quai en pierre. */
 const _w = { data: null, n: 0, tex: { value: null }, on: { value: 0 } }, HALF = 1400, RANGE = 12;
@@ -17,13 +18,14 @@ export async function loadWaterEdge(root, ground, onReady) {
         const img = await new THREE.ImageLoader().loadAsync('./assets/nantes/water.png'), n = img.width, c = document.createElement('canvas'); c.width = c.height = n;
         const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0); const d = g.getImageData(0, 0, n, n).data, out = new Uint8Array(n * n); for (let i = 0; i < out.length; i++) out[i] = d[i * 4];
         const t = new THREE.DataTexture(out, n, n, THREE.RedFormat); t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true; _w.data = out; _w.n = n; _w.tex.value = t; _w.on.value = 1; if (onReady) onReady();
-        const runs = await fetch('./assets/nantes/quays.json').then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }); buildQuays(root, ground, runs);
+        const runs = await fetch('./assets/nantes/quays.json').then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }); buildQuays(root, ground, runs); window._boats = buildBoats(root, runs, shoreDistance);
     } catch (e) { console.warn('[Quais] rives détaillées indisponibles :', e); }
 }
 
 function buildQuays(root, ground, runs) {
     const slab = getPaving('slab'), wall = addGroundDetail(new THREE.MeshStandardMaterial({ color: '#b3aea4', map: slab.map, bumpMap: slab.bumpMap, bumpScale: 1.6, vertexColors: true, roughness: 0.9, metalness: 0.02, side: THREE.DoubleSide })), cope = addGroundDetail(new THREE.MeshStandardMaterial({ color: '#aeaba4', roughness: 0.82, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
-    [wall, cope].forEach(setupMaterialForCsm); const cells = new Map();
+    [wall, cope].forEach(setupMaterialForCsm);
+    applyScan(wall, 'quai', { normal: 1.2, tint: '#cfc8ba', repeat: 2 }); applyScan(cope, 'dalles', { normal: 0.8, tint: '#c9c6bf' }); const cells = new Map();
     const B = () => ({ p: [], n: [], u: [], c: [], i: [] }), quad = (b, v, n, uv, col) => { const o = b.p.length / 3; v.forEach((q) => b.p.push(...q)); for (let k = 0; k < 4; k++) { b.n.push(...n); b.c.push(...col[k]); } b.u.push(...uv); b.i.push(o, o + 1, o + 2, o, o + 2, o + 3); };
     for (const r of runs) for (let i = 2, s = 0; i < r.length; i += 2) {
         const ax = r[i - 2], az = r[i - 1], bx = r[i], bz = r[i + 1], L = Math.hypot(bx - ax, bz - az); if (L < 0.05) continue; const steps = Math.max(1, Math.ceil(L / 10)), ux = (bx - ax) / L, uz = (bz - az) / L; let nx = -uz, nz = ux; if (shoreDistance((ax + bx) / 2 + nx * 2.5, (az + bz) / 2 + nz * 2.5) < shoreDistance((ax + bx) / 2 - nx * 2.5, (az + bz) / 2 - nz * 2.5)) { nx = -nx; nz = -nz; }

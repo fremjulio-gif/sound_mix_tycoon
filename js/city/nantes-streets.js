@@ -51,6 +51,7 @@ function materials(walkMat) {
     };
     m.slab = m.curb;
     applyScan(m.road, 'bitume', { normal: 1.1, tint: '#8b8e92' }); applyScan(m.old, 'paves', { normal: 1.0, tint: '#8e929b' });
+    applyScan(m.cobble, 'paves2', { normal: 1.0, tint: '#b4b2ae' }); applyScan(m.bed, 'paves2', { normal: 0.8, tint: '#8f9092' });
     KINDS.forEach((k) => k !== 'walk' && setupMaterialForCsm(m[k]));
     return m;
 }

@@ -1,9 +1,9 @@
 import { THREE } from '../core/libs.js';
 import { getQuality } from '../core/quality.js';
 import { trafficGeometry, trafficMaterial, trafficShape } from './traffic-cars.js';
-import { setRiders } from './crowd.js';
+import { getWalkers, setRiders } from './crowd.js';
 import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
-import { redLightAhead } from './road-furniture.js';
+import { busStops, redLightAhead } from './road-furniture.js';
 
 /**
  * Circulation : voitures (5 modèles) sur le vrai réseau de rues, voitures garées, bus articulés TempoBus et cyclistes.
@@ -12,8 +12,8 @@ import { redLightAhead } from './road-furniture.js';
  */
 const KINDS = ['hatch', 'sedan', 'suv', 'estate', 'van'], SHARE = [0, 0, 1, 2, 3, 0, 2, 1, 4, 0, 3, 2];
 const PAINT = ['#d8dadb', '#c9ccce', '#101214', '#2b2f33', '#565b60', '#8d9296', '#16233f', '#7a1418', '#e6e4dd', '#1d3b36', '#8a7f6c', '#3c4a5c'].map((h) => new THREE.Color(h));
-const N_CAR = 44, N_BUS = 4, N_BIKE = 12, NEAR = 32, FAR = 210, PARK_R = 190;
-const _v = { root: null, ground: null, models: [], cars: [], buses: [], bikes: [], roads: [], nodes: new Map(), cells: new Map(), parked: new Map(), px: 1e9, pz: 1e9, near: [], night: { value: 0 }, seed: 11, bus: null, bike: null, ready: false };
+const N_CAR = 58, N_BUS = 4, N_BIKE = 12, NEAR = 32, FAR = 210, PARK_R = 190;
+const _v = { walkers: [], root: null, ground: null, models: [], cars: [], buses: [], bikes: [], roads: [], nodes: new Map(), cells: new Map(), parked: new Map(), px: 1e9, pz: 1e9, near: [], night: { value: 0 }, seed: 11, bus: null, bike: null, ready: false };
 const rnd = () => { _v.seed = (_v.seed * 1664525 + 1013904223) >>> 0; return _v.seed / 4294967296; };
 const _d = new THREE.Object3D(), wrap = (a) => { a = (a + Math.PI) % 6.283185; return (a < 0 ? a + 6.283185 : a) - Math.PI; };
 
@@ -82,7 +82,7 @@ function indexRoads(raw) {
         const seen = new Set(); for (const p of pts) { const k = ck(p[0], p[1]); if (!seen.has(k)) { seen.add(k); if (!_v.cells.has(k)) _v.cells.set(k, []); _v.cells.get(k).push(r); } }
     }
 }
-const _o = { x: 0, z: 0, dx: 0, dz: 0 };
+const _o = { x: 0, z: 0, dx: 0, dz: 0 }, _sig = { x: 0, z: 0, dx: 0, dz: 0 }, _cur = { x: 0, z: 0, dx: 0, dz: 0 };
 function at(r, s, dir, o = _o) { s = Math.max(0, Math.min(r.L, s)); let i = 1; while (i < r.acc.length - 1 && r.acc[i] < s) i++; const a = r.pts[i - 1], b = r.pts[i], l = r.acc[i] - r.acc[i - 1] || 1, t = (s - r.acc[i - 1]) / l, dx = (b[0] - a[0]) / l * dir, dz = (b[1] - a[1]) / l * dir; o.x = a[0] + (b[0] - a[0]) * t - dz * r.lat; o.z = a[1] + (b[1] - a[1]) * t + dx * r.lat; o.dx = dx; o.dz = dz; return o; }
 function nextRoad(r, dir, minHw, v) {
     const p = dir > 0 ? r.pts[r.pts.length - 1] : r.pts[0], q = at(r, dir > 0 ? r.L : 0, dir), opts = (_v.nodes.get(nk(p[0], p[1])) || []).filter(([a, e]) => a !== r && a.hw >= minHw && (!a.bus || v.isBus) && !(a.one && e === 1)); if (!opts.length) return null;
@@ -99,7 +99,16 @@ function drive(v, dt, player, others, ahead, minHw) {
     const want = Math.atan2(t.x - v.x, t.z - v.z), turn = wrap(want - v.yaw); let target = v.max * v.road.slow * (1 - Math.min(0.68, Math.abs(turn) * 1.1)); if (!v.next && left < 14) target = Math.min(target, Math.max(0, left - 3) * 0.6);
     const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), see = (x, z, gap, w) => { const dx = x - v.x, dz = z - v.z, f = dx * fx + dz * fz; if (f > 0 && f < 26 && Math.abs(dx * fz - dz * fx) < w) target = Math.min(target, Math.max(0, f - gap) * 0.75); };
     if (player) see(player.x, player.z, 6.2, 1.9); for (const o of others) if (o !== v && o.live) see(o.x, o.z, 6.8, 1.7);
+    for (const h of _v.walkers) see(h.x, h.z, 4.0, 1.5); // priorité aux piétons engagés sur la chaussée
+    if (v.isBus) { // arrêt de bus : on se range, on attend les voyageurs, on repart
+        for (const s of busStops()) { const dx = s[0] - v.x, dz = s[1] - v.z, f = dx * fx + dz * fz; if (s === v.served || f < -1 || f > 18 || Math.abs(dx * fz - dz * fx) > 7) continue; target = Math.min(target, Math.max(0, f - 1.0) * 0.55); if (v.v < 0.35 && f < 3.5) { v.dwell = (v.dwell || 0) + dt; v.stuck = 0; if (v.dwell > 7) { v.served = s; v.dwell = 0; } } break; }
+    }
     const red = redLightAhead(v.x, v.z, fx, fz); if (red !== null) target = Math.min(target, Math.max(0, red - 3.0) * 0.75);
+    // clignotant : annoncé 28 m avant de tourner, maintenu pendant la manœuvre
+    let bend = 0;
+    if (v.next && left < 28) { const [r, d] = v.next, a = at(r, d > 0 ? Math.min(6, r.L) : Math.max(0, r.L - 6), d, _sig), c = at(v.road, v.s, v.dir, _cur); bend = wrap(Math.atan2(a.dx, a.dz) - Math.atan2(c.dx, c.dz)); }
+    if (Math.abs(bend) < 0.55) bend = Math.abs(turn) > 0.3 && v.sig ? v.sig : 0;
+    v.sig = bend ? Math.sign(bend) : 0;
     v.brake = target < v.v - 0.4 || v.v < 0.2; v.v += Math.max(-7 * dt, Math.min(2.4 * dt, target - v.v)); v.v = Math.max(0, v.v); v.stuck = v.v < 0.25 ? v.stuck + dt : 0;
     v.yaw += Math.max(-1.5 * dt, Math.min(1.5 * dt, turn * Math.min(1, dt * 4.5))) * Math.min(1, v.v / 2.5); v.x += Math.sin(v.yaw) * v.v * dt; v.z += Math.cos(v.yaw) * v.v * dt; v.s += v.dir * v.v * dt; v.spin = (v.spin + v.v * dt / 0.33) % 6.283;
     if (v.s > v.road.L || v.s < 0) { const over = v.s < 0 ? -v.s : v.s - v.road.L; if (v.next) { [v.road, v.dir] = v.next; v.s = v.dir > 0 ? over : v.road.L - over; v.next = null; } else v.live = false; }
@@ -127,10 +136,13 @@ export async function loadVehicles(root, ground) {
 
 export function tickVehicles(dt, player, hour, cam) {
     if (!_v.ready || !cam) return; const w = getDayWeights(hour), late = hour >= 23 || hour < 6, q = getQuality(), low = !q.pipeline, cx = cam.x, cz = cam.z; _v.night.value = Math.min(1, w.night + w.golden * 0.7);
-    const nCar = Math.round(N_CAR * (low ? 0.4 : 1) * (late ? 0.35 : 1)), jump = Math.hypot(cx - _v.px, cz - _v.pz) > 160, slots = _v.models.map(() => [0, 0]);
+    // heures de pointe le matin et en fin de journée, rues calmes la nuit
+    const rush = (hour >= 7.5 && hour < 9.5) || (hour >= 16.5 && hour < 19), flow = late ? 0.25 : (rush ? 1 : (hour >= 21 || hour < 7.5 ? 0.45 : 0.72));
+    _v.walkers = getWalkers(); const blink = performance.now() % 700 < 370;
+    const nCar = Math.round(N_CAR * (low ? 0.4 : 1) * flow), jump = Math.hypot(cx - _v.px, cz - _v.pz) > 160, slots = _v.models.map(() => [0, 0]);
     const put = (m, x, z, yaw, c, spin, y) => { const M = _v.models[m], far = Math.hypot(x - cx, z - cz) > NEAR * (low ? 0.4 : 1), I = far ? M.lo : M.hi, i = slots[m][far ? 1 : 0]; if (i >= I.instanceMatrix.count) return; slots[m][far ? 1 : 0]++; _d.position.set(x, y, z); _d.rotation.set(0, yaw, 0); _d.updateMatrix(); I.setMatrixAt(i, _d.matrix); I.setColorAt(i, PAINT[c]); I.geometry.attributes.aSpin.array[i] = spin; };
     const others = _v.cars.concat(_v.buses, _v.bikes, _v.buses.filter((b) => b.live && b.rx !== undefined).map((b) => ({ live: true, x: b.rx, z: b.rz })));
-    _v.cars.forEach((v, i) => { if (i >= nCar) { v.live = false; return; } if (v.live && Math.hypot(v.x - cx, v.z - cz) > FAR + 25) v.live = false; if (!v.live && !spawn(v, cx, cz, jump ? 25 : 110, FAR, 1.7)) return; drive(v, dt, player, others, 5, 1.7); put(v.m, v.x, v.z, v.yaw, v.c, v.spin + (v.brake ? 1000 * 1 : 0), _v.ground(v.x, v.z)); });
+    _v.cars.forEach((v, i) => { if (i >= nCar) { v.live = false; return; } if (v.live && Math.hypot(v.x - cx, v.z - cz) > FAR + 25) v.live = false; if (!v.live && !spawn(v, cx, cz, jump ? 25 : 110, FAR, 1.7)) return; drive(v, dt, player, others, 5, 1.7); put(v.m, v.x, v.z, v.yaw, v.c, v.spin + (v.brake ? 1000 : 0) + (v.sig && blink ? (v.sig > 0 ? 2000 : 4000) : 0), _v.ground(v.x, v.z)); });
     // Garées : la liste proche n'est refaite que tous les 12 m
     if (Math.hypot(cx - _v.px, cz - _v.pz) > 12) { _v.px = cx; _v.pz = cz; _v.near = []; const R = PARK_R * Math.max(0.45, Math.min(1.2, q.dist)), a = Math.ceil(R / CELL), i0 = Math.floor(cx / CELL), j0 = Math.floor(cz / CELL); for (let i = -a; i <= a; i++) for (let j = -a; j <= a; j++) for (const p of _v.parked.get(`${i0 + i}_${j0 + j}`) || []) { const d = Math.hypot(p[0] - cx, p[1] - cz); if (d < R) _v.near.push([d, p, _v.ground(p[0], p[1])]); } _v.near.sort((A, B) => A[0] - B[0]); }
     for (const [, p, y] of _v.near) put(p[3], p[0], p[1], p[2], p[4], 0, y);

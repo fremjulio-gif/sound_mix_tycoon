@@ -5,9 +5,12 @@ import { applyShake, emit, shake, tickJuice, tickParticles } from '../core/juice
 import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
 import { buildPlayerCar } from './player-car.js';
 import { liftAboveTram, pushOutOfTrams } from './tram.js';
+import { pushOutOfElephant } from './ile-de-nantes.js';
 import { pushOutOfParked } from './vehicles.js';
 import { getRenderDpr } from '../core/quality.js';
-import { constrainToBridgeDeck } from './nantes-monuments.js';
+import { constrainToBridgeDeck, getMonumentColliders } from './nantes-monuments.js';
+import { buildingObstaclesReady, buildingsNear, circlesNear } from './obstacles.js';
+import { bindOrbit, resetFollowCamera, updateFollowCamera } from './follow-camera.js';
 
 export const VEHICLE_ORDER = ['foot', 'scooter', 'bike', 'car'];
 
@@ -92,9 +95,6 @@ const _pose = {
 const _keys = { fwd: false, back: false, left: false, right: false, boost: false };
 let _touchJoy = { active: false, ptrId: null, x: 0, y: 0, cx: 0, cy: 0 };
 let _touchThrottle = false;
-let _camOrbitYaw = 0;
-let _dragOrbitPtr = null;
-let _dragLastX = 0;
 let _lastFrameMs = 0;
 const _feel = { slip: 0, roll: 0, pitch: 0, lean: 0, prevSpeed: 0, blocked: false, acc: 0 };
 let _listenersBound = false;
@@ -329,69 +329,73 @@ function closestPointOnFlatPoly(px, pz, p) {
     return { qx: bestX, qz: bestZ, d2: bestD2 };
 }
 
-let _camClear = 1;
-/** Part du segment joueur -> caméra libre de tout mur (1 = dégagé) : la caméra n'entre plus dans les immeubles. */
-function clearSight(px, pz, cx, cz) {
-    let best = 1; const dx = cx - px, dz = cz - pz, x0 = Math.min(px, cx), x1 = Math.max(px, cx), z0 = Math.min(pz, cz), z1 = Math.max(pz, cz);
-    for (const c of getCityColliders()) {
+/** Marge des murs : les façades, vitrines et appuis dépassent de l'emprise relevée. */
+const WALL = 0.32;
+
+/** Emprises voisines : relevé exact, ou boîtes des tuiles en secours, plus les monuments. */
+function solidsNear(x0, z0, x1, z1) {
+    const exact = buildingObstaclesReady(), out = exact ? buildingsNear(x0, z0, x1, z1) : [];
+    for (const c of exact ? getMonumentColliders() : getCityColliders()) {
         if (x1 < c.minX || x0 > c.maxX || z1 < c.minZ || z0 > c.maxZ) continue;
-        const P = Array.isArray(c.p) && c.p.length >= 6 ? c.p : [c.minX, c.minZ, c.maxX, c.minZ, c.maxX, c.maxZ, c.minX, c.maxZ];
-        for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) {
-            const ex = P[i] - P[j], ez = P[i + 1] - P[j + 1], D = dx * ez - dz * ex; if (Math.abs(D) < 1e-9) continue;
-            const wx = P[j] - px, wz = P[j + 1] - pz, t = (wx * ez - wz * ex) / D, u = (wx * dz - wz * dx) / D; if (t > 0 && t < best && u >= 0 && u <= 1) best = t;
+        const p = Array.isArray(c.p) && c.p.length >= 6 ? c.p : (c.quad ||= [c.minX, c.minZ, c.maxX, c.minZ, c.maxX, c.maxZ, c.minX, c.maxZ]);
+        out.push({ p, top: c.top ?? 1e4, minX: c.minX, minZ: c.minZ, maxX: c.maxX, maxZ: c.maxZ });
+    }
+    return out;
+}
+
+/** Longueur libre du bras de caméra : trois rayons (centre et bords de l'image) contre les murs, avec leur hauteur. */
+function cameraRoom(ox, oy, oz, dx, dy, dz, D) {
+    const h = Math.hypot(dx, dz) || 1, sx = -dz / h * 0.5, sz = dx / h * 0.5, ex = ox + dx * D, ez = oz + dz * D;
+    const walls = solidsNear(Math.min(ox, ex) - 1, Math.min(oz, ez) - 1, Math.max(ox, ex) + 1, Math.max(oz, ez) + 1);
+    let best = 1;
+    for (const side of [0, 1, -1]) {
+        const px = ox + sx * side, pz = oz + sz * side, rx = dx * D, rz = dz * D;
+        for (const w of walls) {
+            const P = w.p;
+            for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) {
+                const wx = P[i] - P[j], wz = P[i + 1] - P[j + 1], den = rx * wz - rz * wx; if (Math.abs(den) < 1e-9) continue;
+                const ax = P[j] - px, az = P[j + 1] - pz, t = (ax * wz - az * wx) / den, u = (ax * rz - az * rx) / den;
+                if (t > 0 && t < best && u >= 0 && u <= 1 && oy + dy * D * t < w.top + 0.4) best = t;
+            }
         }
     }
-    return best;
+    return best >= 1 ? D : best * D - 0.45;
+}
+
+const insideBuilding = (x, z) => solidsNear(x - 0.1, z - 0.1, x + 0.1, z + 0.1).some((c) => pointInFlatPolyXZ(x, z, c.p));
+
+/** Retrouve l'air libre au plus près (ancienne sauvegarde ou téléportation tombée dans un pâté de maisons). */
+function unstick() {
+    if (!insideBuilding(_pose.x, _pose.z)) return false;
+    for (let r = 2; r <= 60; r += 2) for (let a = 0; a < 24; a++) {
+        const x = _pose.x + Math.cos(a / 24 * 6.2832) * r, z = _pose.z + Math.sin(a / 24 * 6.2832) * r;
+        if (!isPointInWater(x, z) && !insideBuilding(x, z) && !insideBuilding(x + 1.2, z) && !insideBuilding(x - 1.2, z) && !insideBuilding(x, z + 1.2) && !insideBuilding(x, z - 1.2)) { _pose.x = x; _pose.z = z; _pose.speed = 0; return true; }
+    }
+    return false;
 }
 
 function resolveColliders(nx, nz, radius, prevX = nx, prevZ = nz) {
     let x = Math.max(CITY_BOUNDS.minX, Math.min(CITY_BOUNDS.maxX, nx));
     let z = Math.max(CITY_BOUNDS.minZ, Math.min(CITY_BOUNDS.maxZ, nz));
-    const cols = getCityColliders();
-    const r2 = radius * radius;
+    const r = radius + WALL, reach = r + 1;
+    const cols = solidsNear(x - reach, z - reach, x + reach, z + reach), posts = circlesNear(x - reach, z - reach, x + reach, z + reach);
 
-    for (let pass = 0; pass < 2; pass++) {
-        for (let i = 0; i < cols.length; i++) {
-            const c = cols[i];
-            if (!(x + radius > c.minX && x - radius < c.maxX && z + radius > c.minZ && z - radius < c.maxZ)) continue;
-
-            if (Array.isArray(c.p) && c.p.length >= 6) {
-                const inside = pointInFlatPolyXZ(x, z, c.p);
-                const { qx, qz, d2 } = closestPointOnFlatPoly(x, z, c.p);
-                if (!inside && d2 >= r2) continue;
-
-                const d = Math.sqrt(d2);
-                if (inside) {
-                    if (d > 1e-4) {
-                        x = qx + ((qx - x) / d) * radius;
-                        z = qz + ((qz - z) / d) * radius;
-                    } else {
-                        const penLeft = (x + radius) - c.minX;
-                        const penRight = c.maxX - (x - radius);
-                        const penTop = (z + radius) - c.minZ;
-                        const penBot = c.maxZ - (z - radius);
-                        const minPen = Math.min(penLeft, penRight, penTop, penBot);
-                        if (minPen === penLeft) x = c.minX - radius;
-                        else if (minPen === penRight) x = c.maxX + radius;
-                        else if (minPen === penTop) z = c.minZ - radius;
-                        else z = c.maxZ + radius;
-                    }
-                } else if (d > 1e-4) {
-                    x = qx + ((x - qx) / d) * radius;
-                    z = qz + ((z - qz) / d) * radius;
-                }
-            } else {
-                const penLeft = (x + radius) - c.minX;
-                const penRight = c.maxX - (x - radius);
-                const penTop = (z + radius) - c.minZ;
-                const penBot = c.maxZ - (z - radius);
-                const minPen = Math.min(penLeft, penRight, penTop, penBot);
-                if (minPen === penLeft) x = c.minX - radius;
-                else if (minPen === penRight) x = c.maxX + radius;
-                else if (minPen === penTop) z = c.minZ - radius;
-                else z = c.maxZ + radius;
-            }
+    for (let pass = 0; pass < 3; pass++) {
+        let moved = false;
+        for (const c of cols) {
+            if (!(x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ)) continue;
+            const inside = pointInFlatPolyXZ(x, z, c.p);
+            const { qx, qz, d2 } = closestPointOnFlatPoly(x, z, c.p);
+            if (!inside && d2 >= r * r) continue;
+            const d = Math.sqrt(d2);
+            // dedans : on ressort par le mur le plus proche ; dehors : on s'en écarte
+            if (d > 1e-4) { const k = (inside ? -r : r) / d; x = qx + (x - qx) * k; z = qz + (z - qz) * k; moved = true; }
         }
+        for (const c of posts) {
+            const dx = x - c.x, dz = z - c.z, min = c.r + radius * 0.75, d = Math.hypot(dx, dz);
+            if (d < min && d > 1e-4) { x = c.x + dx / d * min; z = c.z + dz / d * min; moved = true; }
+        }
+        if (!moved) break;
     }
 
     const brClamped = constrainToBridgeDeck(x, z, radius);
@@ -402,6 +406,8 @@ function resolveColliders(nx, nz, radius, prevX = nx, prevZ = nz) {
     if (parked) { x = parked.x; z = parked.z; }
     const tram = pushOutOfTrams(x, z, radius * 0.9);
     if (tram) { x = tram.x; z = tram.z; }
+    const beast = pushOutOfElephant(x, z, radius);
+    if (beast) { x = beast.x; z = beast.z; }
 
     if (isPointInWater(x, z)) {
         if (!isPointInWater(x, prevZ)) {
@@ -444,25 +450,7 @@ function bindCityControlsOnce() {
 
     window.addEventListener('blur', clearCityKeys);
 
-    // Optional camera orbit drag on canvas while driving
-    const dom = globalThis.renderer ? globalThis.renderer.domElement : null;
-    if (dom) {
-        dom.addEventListener('pointerdown', (e) => {
-            if (!isCityInputActive() || e.pointerType === 'touch') return;
-            _dragOrbitPtr = e.pointerId;
-            _dragLastX = e.clientX;
-        });
-        window.addEventListener('pointermove', (e) => {
-            if (_dragOrbitPtr === e.pointerId && isCityInputActive()) {
-                const dx = e.clientX - _dragLastX;
-                _dragLastX = e.clientX;
-                _camOrbitYaw = Math.max(-1.6, Math.min(1.6, _camOrbitYaw - dx * 0.005));
-            }
-        });
-        window.addEventListener('pointerup', (e) => {
-            if (_dragOrbitPtr === e.pointerId) _dragOrbitPtr = null;
-        });
-    }
+    bindOrbit(globalThis.renderer?.domElement, isCityInputActive);
 
     // Mobile Touch Joystick & Buttons
     const joy = document.getElementById('city-touch-joy');
@@ -562,18 +550,13 @@ export function onEnterCity(spawnPos = null) {
     const sz = spawnPos ? spawnPos.z : ((st.cityPos && typeof st.cityPos.z === 'number') ? st.cityPos.z : 14);
     const sy = (spawnPos && typeof spawnPos.rot === 'number') ? spawnPos.rot : ((st.cityPos && typeof st.cityPos.rot === 'number') ? st.cityPos.rot : Math.PI / 2);
     setCityPlayerPosition(sx, sz, sy);
-    _camOrbitYaw = 0;
     _lastFrameMs = performance.now();
 
-    // Snap camera immediately behind player so first frame has zero swoop artifact
+    // La caméra se place d'emblée derrière le joueur
     const spec = VEHICLE_SPECS[_pose.vehicle];
+    resetFollowCamera();
     if (globalThis.camera) {
-        globalThis.camera.position.set(
-            _pose.x - Math.sin(_pose.yaw) * spec.camDist,
-            spec.camHeight + _pose.y + 0.6,
-            _pose.z - Math.cos(_pose.yaw) * spec.camDist
-        );
-        globalThis.camera.lookAt(_pose.x, _pose.y + 1.3, _pose.z);
+        updateFollowCamera(globalThis.camera, _pose, spec, 0.016, 0, cameraRoom, getCityGroundHeight);
         globalThis.camera.fov = spec.fov;
         globalThis.camera.updateProjectionMatrix();
     }
@@ -662,14 +645,11 @@ export function tickCityLocomotion(tSec) {
         : 1.0;
     _pose.yaw += steer * spec.turnSpeed * steerScale * dt;
 
-    // Gentle camera re-center when moving
-    if (Math.abs(_pose.speed) > 1.0 && _dragOrbitPtr === null) {
-        _camOrbitYaw *= Math.exp(-3.2 * dt);
-    }
-
-    const nextX = _pose.x + Math.sin(_pose.yaw) * _pose.speed * dt;
-    const nextZ = _pose.z + Math.cos(_pose.yaw) * _pose.speed * dt;
-    const safe = resolveColliders(nextX, nextZ, spec.radius, _pose.x, _pose.z);
+    unstick();
+    // Avance par petits pas : à pleine vitesse on ne saute pas un mur ni un poteau
+    const steps = Math.max(1, Math.ceil(Math.abs(_pose.speed) * dt / 0.35));
+    let safe = { x: _pose.x, z: _pose.z };
+    for (let i = 0; i < steps; i++) safe = resolveColliders(safe.x + Math.sin(_pose.yaw) * _pose.speed * dt / steps, safe.z + Math.cos(_pose.yaw) * _pose.speed * dt / steps, spec.radius, safe.x, safe.z);
     // Choc franc : la vitesse tombe d'un coup au lieu de patiner contre le mur
     const wanted = Math.abs(_pose.speed) * dt;
     const done = wanted > 0.02 ? Math.hypot(safe.x - _pose.x, safe.z - _pose.z) / wanted : 1;
@@ -730,33 +710,15 @@ export function tickCityLocomotion(tSec) {
     // Chase Camera Smooth Follow (yielded cleanly during scripted POV captures)
     if (globalThis.camera && !window._nantesCaptureActive) {
         const cam = globalThis.camera;
-        const viewYaw = _pose.yaw + _camOrbitYaw;
         const speedFrac = Math.min(1, Math.abs(_pose.speed) / spec.maxSpeed);
-        const targetDist = spec.camDist + speedFrac * 1.1;
-        const cx = _pose.x - Math.sin(viewYaw) * targetDist;
-        const cz = _pose.z - Math.cos(viewYaw) * targetDist;
-        const cy = spec.camHeight + _pose.y + (1 - _camClear) * 1.6;
-
-        const smooth = 1 - Math.exp(-8.5 * dt);
-        cam.position.x += (cx - cam.position.x) * smooth;
-        cam.position.y += (cy - cam.position.y) * smooth;
-        cam.position.z += (cz - cam.position.z) * smooth;
-
-        const sight = clearSight(_pose.x, _pose.z, cam.position.x, cam.position.z), away = Math.hypot(cam.position.x - _pose.x, cam.position.z - _pose.z) || 1;
-        _camClear = sight < 1 ? Math.max(0.16, sight - 0.5 / away) : 1;
-        if (_camClear < 1) { cam.position.x = _pose.x + (cam.position.x - _pose.x) * _camClear; cam.position.z = _pose.z + (cam.position.z - _pose.z) * _camClear; }
-
+        updateFollowCamera(cam, _pose, spec, dt, speedFrac, cameraRoom, getCityGroundHeight);
         liftAboveTram(cam.position);
-
-        const lookX = _pose.x + Math.sin(_pose.yaw) * 2.2;
-        const lookZ = _pose.z + Math.cos(_pose.yaw) * 2.2;
-        cam.lookAt(lookX, _pose.y + 1.35, lookZ);
         cam.rotateZ(_feel.lean);
-        applyShake(cam, _pose.vehicle === 'foot' ? 0 : speedFrac * speedFrac * (boosting ? 0.16 : 0.07));
+        applyShake(cam, _pose.vehicle === 'foot' ? 0 : speedFrac * speedFrac * (boosting ? 0.045 : 0.015));
 
         const targetFov = spec.fov + (_pose.vehicle === 'foot' ? 0 : speedFrac * speedFrac * 6) + (boosting ? 5.5 : 0);
         if (Math.abs(cam.fov - targetFov) > 0.15) {
-            cam.fov += (targetFov - cam.fov) * smooth;
+            cam.fov += (targetFov - cam.fov) * (1 - Math.exp(-6 * dt));
             cam.updateProjectionMatrix();
         }
     }

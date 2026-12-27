@@ -3,12 +3,23 @@ import { THREE } from '../core/libs.js';
 
 const _tl = new THREE.TextureLoader();
 /** Matière scannée (Poly Haven, CC0) : appliquée au matériau une fois chargée ; sinon la matière dessinée reste. */
-export function applyScan(mat, name, { normal = 0.8, tint = null } = {}) {
-    const set = (t, srgb) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 12; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+export function applyScan(mat, name, { normal = 0.8, tint = null, repeat = 1 } = {}) {
+    const set = (t, srgb) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 12; t.repeat.set(repeat, repeat); if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
     Promise.all([_tl.loadAsync(`./assets/textures/${name}.webp`), _tl.loadAsync(`./assets/textures/${name}_n.webp`)]).then(([d, n]) => {
         mat.map = set(d, true); mat.normalMap = set(n); mat.normalScale.set(normal, normal); mat.bumpMap = null; if (tint) mat.color.set(tint); mat.needsUpdate = true;
     }).catch((e) => console.warn(`[Matières] ${name} indisponible :`, e));
     return mat;
+}
+
+/** Matières photo lues directement par les nuanceurs du sol : esplanades en béton, quais stabilisés, herbe. */
+const _ground = { uScanB: { value: null }, uScanC: { value: null }, uGrass: { value: null }, uScanOn: { value: 0 } };
+export const groundScans = _ground;
+let _groundLoading = null;
+function loadGroundScans() {
+    return (_groundLoading ||= Promise.all(['beton', 'stabilise', 'herbe'].map((n) => _tl.loadAsync(`./assets/textures/${n}.webp`))).then((list) => {
+        list.forEach((t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; });
+        [_ground.uScanB.value, _ground.uScanC.value, _ground.uGrass.value] = list; _ground.uScanOn.value = 1;
+    }).catch((e) => console.warn('[Matières] sols photo indisponibles :', e)));
 }
 
 const hash = (i, s = 0) => { const v = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453; return v - Math.floor(v); };
@@ -67,10 +78,11 @@ export function getPaving(kind) {
 /** Pelouse de ville : brins, touffes, zones sèches et tontes, sans texture. */
 export function makeLawnMaterial(offset = -2, mask = null) {
     const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset });
+    loadGroundScans();
     m.onBeforeCompile = (sh) => {
-        Object.assign(sh.uniforms, surfaceUniforms, mask || {});
+        Object.assign(sh.uniforms, surfaceUniforms, mask || {}, _ground);
         sh.vertexShader = 'varying vec3 vGroundW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vGroundW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-        sh.fragmentShader = `varying vec3 vGroundW; float gGr; ${LAMP_GLSL} ${mask ? 'uniform sampler2D uRoadMask; uniform float uRoadMaskOn;' : ''}
+        sh.fragmentShader = `varying vec3 vGroundW; float gGr; uniform sampler2D uGrass; uniform float uScanOn; ${LAMP_GLSL} ${mask ? 'uniform sampler2D uRoadMask; uniform float uRoadMaskOn;' : ''}
             float gh(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
             float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(gh(i), gh(i+vec2(1,0)), f.x), mix(gh(i+vec2(0,1)), gh(i+vec2(1,1)), f.x), f.y); }
             ` + sh.fragmentShader.replace('#include <color_fragment>', `
@@ -78,7 +90,7 @@ export function makeLawnMaterial(offset = -2, mask = null) {
                   float big = gn(p * 0.09), mid = gn(p * 0.8 + 7.0), tuft = gn(p * 5.5), blade = gn(p * 47.0) * 0.6 + gn(p * mat2(0.8, -0.6, 0.6, 0.8) * 21.0 + 3.0) * 0.4;
                   vec3 g = mix(vec3(0.020, 0.040, 0.010), vec3(0.042, 0.068, 0.018), mid * 0.6 + tuft * 0.4);
                   g = mix(g, vec3(0.082, 0.080, 0.036), smoothstep(0.60, 0.92, big * 0.65 + mid * 0.35) * 0.55);
-                  g *= mix(0.82, 0.30 + 1.05 * blade, 0.15 + 0.85 * fade); gGr = blade * fade; diffuseColor.rgb = g; }`)
+                  g *= mix(0.82, 0.30 + 1.05 * blade, 0.15 + 0.85 * fade); gGr = blade * fade; if (uScanOn > 0.5) g = texture2D(uGrass, p / 2.3).rgb * vec3(0.40, 0.66, 0.30) * mix(0.75, 1.20, mid) * mix(vec3(1.0), vec3(1.25, 1.12, 0.75), smoothstep(0.60, 0.90, big)); diffuseColor.rgb = g; }`)
             .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * lampLight(vGroundW.xz);');
     };
     m.customProgramCacheKey = () => (mask ? 'lawn-mask' : 'lawn');
@@ -90,8 +102,9 @@ export function makeLawnMaterial(offset = -2, mask = null) {
  * Calculé en coordonnées monde, donc sans aucune texture supplémentaire.
  */
 export function addGroundDetail(mat, asphalt = 0, { tile = 0, core = false, scan = false, water = null } = {}) {
+    if (core) loadGroundScans();
     mat.onBeforeCompile = (sh) => {
-        Object.assign(sh.uniforms, surfaceUniforms, water || {});
+        Object.assign(sh.uniforms, surfaceUniforms, water || {}, core ? _ground : {});
         sh.vertexShader = 'varying vec3 vGroundW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vGroundW = (modelMatrix * vec4(transformed, 1.0)).xyz;' + (tile ? `
 #ifdef USE_MAP
  vMapUv = vGroundW.xz / ${tile.toFixed(2)};
@@ -106,6 +119,7 @@ export function addGroundDetail(mat, asphalt = 0, { tile = 0, core = false, scan
             float gh(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
             float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(gh(i), gh(i+vec2(1,0)), f.x), mix(gh(i+vec2(0,1)), gh(i+vec2(1,1)), f.x), f.y); }
             float gGrime; ${LAMP_GLSL} ${core ? LAWN_GLSL : ''}
+            ${core ? 'uniform sampler2D uScanB, uScanC, uGrass; uniform float uScanOn;' : ''}
             ${water ? 'uniform sampler2D uWaterMap; uniform float uWaterOn;' : ''}
             ` + sh.fragmentShader
             .replace('#include <map_fragment>', `#include <map_fragment>
@@ -120,7 +134,11 @@ export function addGroundDetail(mat, asphalt = 0, { tile = 0, core = false, scan
                     vec2 c1 = (gp - vec2(-60.0, -180.0)) / vec2(560.0, 360.0), c2 = (gp - vec2(330.0, -230.0)) / vec2(330.0, 330.0);
                     float inCore = 1.0 - smoothstep(0.96, 1.0, min(length(c1), length(c2)) + (gn(gp * 0.02) - 0.5) * 0.12);
                     float grit = mix(0.93, 0.86 + 0.28 * gn(gp * 46.0) * gn(gp * 21.0 + 4.0), clamp(1.4 - length(fwidth(gp)) * 45.0, 0.0, 1.0));
-                    diffuseColor.rgb = mix(vec3(0.150, 0.147, 0.142) * grit, diffuseColor.rgb, inCore);` : ''}
+                    vec3 outer = vec3(0.150, 0.147, 0.142) * grit;
+                    if (uScanOn > 0.5) { vec3 bt = texture2D(uScanB, gp / 2.4).rgb; outer = mix(bt, vec3(dot(bt, vec3(0.33))), 0.55) * mix(0.82, 1.05, gn(gp * 0.07 + 2.0)); }
+                    diffuseColor.rgb = mix(outer, diffuseColor.rgb, inCore);${water ? `
+                    // bande de stabilisé le long des berges
+                    if (uScanOn > 0.5 && uWaterOn > 0.5) { float shore = texture2D(uWaterMap, gp / 2800.0 + 0.5).r; float quay = smoothstep(0.13, 0.20, shore + (gn(gp * 0.6) - 0.5) * 0.03); vec3 st = texture2D(uScanC, gp / 2.2).rgb; diffuseColor.rgb = mix(diffuseColor.rgb, mix(st, vec3(dot(st, vec3(0.33))) * vec3(1.04, 1.02, 0.98), 0.7) * 1.55, quay); }` : ''}` : ''}
                     float macro = gn(gp * 0.035) * 0.6 + gn(gp * 0.11 + 9.0) * 0.4;
                     float mid = gn(gp * 0.55 + 3.0), fine = gn(gp * 7.0);
                     float stain = smoothstep(0.62, 0.86, gn(gp * 0.9 + 40.0) * 0.65 + gn(gp * 3.1) * 0.35);
@@ -129,7 +147,7 @@ export function addGroundDetail(mat, asphalt = 0, { tile = 0, core = false, scan
                     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.03, 1.0, 0.96), smoothstep(0.35, 0.75, macro));
                     diffuseColor.rgb *= 1.0 - stain * 0.30;
                     ${asphalt ? `vec2 cell = floor(gp / vec2(7.0, 5.0)); float patchy = step(0.90, gh(cell + 5.0)); diffuseColor.rgb *= 1.0 - patchy * 0.22; diffuseColor.rgb *= mix(0.95, 0.80 + 0.42 * gn(gp * 52.0) * gn(gp * 23.0 + 4.0) + 0.10 * gn(gp * 90.0), clamp(1.4 - length(fwidth(gp)) * 45.0, 0.0, 1.0));` : ''}
-                    ${core ? `{ float lw = lawnMask(gp, gn(gp * 1.3)); if (lw > 0.01) { float fd = exp(-length(vViewPosition) * 0.045), big = gn(gp * 0.09), md = gn(gp * 0.8 + 7.0), tf = gn(gp * 5.5), bl = gn(gp * 47.0) * 0.6 + gn(gp * mat2(0.8, -0.6, 0.6, 0.8) * 21.0 + 3.0) * 0.4; vec3 g = mix(vec3(0.022, 0.044, 0.011), vec3(0.048, 0.076, 0.020), md * 0.6 + tf * 0.4); g = mix(g, vec3(0.090, 0.086, 0.040), smoothstep(0.60, 0.92, big * 0.65 + md * 0.35) * 0.55); diffuseColor.rgb = mix(diffuseColor.rgb, g * mix(0.86, 0.34 + 1.05 * bl, 0.15 + 0.85 * fd), lw); } }` : ''}
+                    ${core ? `{ float lw = lawnMask(gp, gn(gp * 1.3)); if (lw > 0.01) { float fd = exp(-length(vViewPosition) * 0.045), big = gn(gp * 0.09), md = gn(gp * 0.8 + 7.0), tf = gn(gp * 5.5), bl = gn(gp * 47.0) * 0.6 + gn(gp * mat2(0.8, -0.6, 0.6, 0.8) * 21.0 + 3.0) * 0.4; vec3 g = mix(vec3(0.022, 0.044, 0.011), vec3(0.048, 0.076, 0.020), md * 0.6 + tf * 0.4); g = mix(g, vec3(0.090, 0.086, 0.040), smoothstep(0.60, 0.92, big * 0.65 + md * 0.35) * 0.55); g *= mix(0.86, 0.34 + 1.05 * bl, 0.15 + 0.85 * fd); if (uScanOn > 0.5) g = texture2D(uGrass, gp / 2.3).rgb * vec3(0.40, 0.66, 0.30) * mix(0.75, 1.20, md) * mix(vec3(1.0), vec3(1.25, 1.12, 0.75), smoothstep(0.60, 0.90, big)); diffuseColor.rgb = mix(diffuseColor.rgb, g, lw); } }` : ''}
                 }`)
             .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
                 roughnessFactor = clamp(roughnessFactor * mix(0.86, 1.10, gn(vGroundW.xz * 0.7)) - gGrime * 0.16, 0.05, 1.0);`)

@@ -1,3 +1,4 @@
+import { addCircle } from './obstacles.js';
 import { THREE } from '../core/libs.js';
 import { setupMaterialForCsm } from './city-postfx.js';
 
@@ -7,13 +8,14 @@ import { setupMaterialForCsm } from './city-postfx.js';
  * Feuillage : bouquets de vraies silhouettes de feuilles, normales de houppier, lumière en transparence, vent.
  */
 const SPECIES = [
-    { name: 'platane', h: 14.5, clear: 4.0, limbs: 5, spread: 0.72, up: 0.34, r: 0.34, card: 1.75, leaf: 'lobe', col: [[62, 92, 34], [112, 142, 56]], bark: 0 },
-    { name: 'tilleul', h: 12.5, clear: 3.0, limbs: 6, spread: 0.58, up: 0.52, r: 0.27, card: 1.50, leaf: 'heart', col: [[58, 98, 32], [122, 158, 58]], bark: 1 },
-    { name: 'magnolia', h: 8.5, clear: 1.9, limbs: 5, spread: 0.62, up: 0.42, r: 0.21, card: 1.35, leaf: 'oval', col: [[30, 62, 30], [66, 100, 48]], bark: 2, flowers: true },
-    { name: 'chene', h: 13.5, clear: 3.2, limbs: 6, spread: 0.86, up: 0.24, r: 0.36, card: 1.65, leaf: 'oak', col: [[48, 76, 30], [92, 118, 48]], bark: 1 }
+    { name: 'platane', tone: 1.0, h: 14.5, clear: 4.0, limbs: 5, spread: 0.72, up: 0.34, r: 0.34, card: 1.75, leaf: 'lobe', col: [[62, 92, 34], [112, 142, 56]], bark: 0 },
+    { name: 'tilleul', tone: 0.95, h: 12.5, clear: 3.0, limbs: 6, spread: 0.58, up: 0.52, r: 0.27, card: 1.50, leaf: 'heart', col: [[58, 98, 32], [122, 158, 58]], bark: 1 },
+    { name: 'magnolia', tone: 0.66, h: 8.5, clear: 1.9, limbs: 5, spread: 0.62, up: 0.42, r: 0.21, card: 1.35, leaf: 'oval', col: [[30, 62, 30], [66, 100, 48]], bark: 2, flowers: true },
+    { name: 'chene', tone: 0.86, h: 13.5, clear: 3.2, limbs: 6, spread: 0.86, up: 0.24, r: 0.36, card: 1.65, leaf: 'oak', col: [[48, 76, 30], [92, 118, 48]], bark: 1 }
 ];
 const VARIANTS = 3, NEAR = 46, MID = 165;
 const _t = { trees: [], sets: [], x: Infinity, z: Infinity, dist: 0, uniforms: null };
+const _bark = { value: null };
 const rng = (seed) => { let s = (seed * 2654435761) >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 
 // --- Textures de feuillage -----------------------------------------------------------
@@ -27,8 +29,8 @@ function leafPath(g, kind, s) {
     else g.ellipse(0, 0, 0.23 * s, 0.52 * s, 0, 0, 7);
     g.closePath();
 }
-function leafTexture(sp, si) {
-    const S = 1024, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), r = rng(si * 91 + 5);
+function paintFoliage(c, sp, si, sprite) {
+    const S = 1024, g = c.getContext('2d'), r = rng(si * 91 + 5); g.clearRect(0, 0, S, S);
     // rameau ramifié puis feuilles, du fond vers l'avant
     const tips = []; g.lineCap = 'round';
     const twig = (x, y, a, l, w, d) => { const x2 = x + Math.cos(a) * l, y2 = y + Math.sin(a) * l; g.strokeStyle = `rgb(${70 + r() * 20},${58 + r() * 14},42)`; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo((x + x2) / 2 + (r() - 0.5) * 24, (y + y2) / 2 + (r() - 0.5) * 24, x2, y2); g.stroke(); for (let k = 1; k <= 4; k++) tips.push([x + (x2 - x) * k / 4, y + (y2 - y) * k / 4, a]); if (d > 0) for (let i = 0; i < 3; i++) twig(x + (x2 - x) * (0.35 + 0.3 * i), y + (y2 - y) * (0.35 + 0.3 * i), a + (i % 2 ? 1 : -1) * (0.45 + r() * 0.6), l * (0.52 + r() * 0.2), w * 0.6, d - 1); };
@@ -38,14 +40,21 @@ function leafTexture(sp, si) {
         if (r() < 0.12) continue; const k = (p + r()) / passes, s = base * (0.72 + r() * 0.5), x = tx + (r() - 0.5) * 92, y = ty + (r() - 0.5) * 92; if (x < 46 || y < 46 || x > S - 46 || y > S - 46) continue;
         const v = 0.62 + 0.42 * k + (r() - 0.5) * 0.12, a = sp.col[0], b = sp.col[1], m = Math.min(1, k * 0.75 + r() * 0.35), R = (i) => (a[i] + (b[i] - a[i]) * m) * v;
         g.save(); g.translate(x, y); g.rotate(ta + Math.PI / 2 + (r() - 0.5) * 2.2); g.scale(1, 0.62 + r() * 0.38);
-        g.fillStyle = `rgb(${R(0)},${R(1)},${R(2)})`; leafPath(g, sp.leaf, s); g.fill();
-        g.fillStyle = 'rgba(255,255,210,.09)'; g.beginPath(); g.moveTo(0, s * 0.5); g.lineTo(s * 0.5, 0); g.lineTo(0, -s * 0.5); g.clip(); leafPath(g, sp.leaf, s); g.fill(); g.restore();
-        g.save(); g.translate(x, y); g.rotate(ta); g.strokeStyle = 'rgba(210,220,150,.22)'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(-s * 0.3, 0); g.lineTo(s * 0.3, 0); g.stroke(); g.restore();
+        if (sprite) { // vraie feuille photographiée : la queue vers le rameau, assombrie selon sa place dans le bouquet
+            const n = Math.floor(r() * 4), half = sprite.width / 2, d = s * 1.12;
+            g.filter = `brightness(${(v * (0.55 + m * 0.45) * sp.tone).toFixed(2)}) saturate(0.86)`;
+            g.drawImage(sprite, (n % 2) * half, Math.floor(n / 2) * half, half, half, -d / 2, -d / 2, d, d); g.filter = 'none'; g.restore();
+        } else { g.fillStyle = `rgb(${R(0)},${R(1)},${R(2)})`; leafPath(g, sp.leaf, s); g.fill(); g.restore(); }
     }
     if (sp.flowers) for (let i = 0; i < 9; i++) { const [x, y] = tips[Math.floor(r() * tips.length)]; if (x < 70 || y < 70 || x > S - 70 || y > S - 70) continue; for (let q = 0; q < 7; q++) { g.save(); g.translate(x, y); g.rotate(q / 7 * 6.28 + r() * 0.3); g.fillStyle = `rgb(${246 - r() * 14},${242 - r() * 14},${228 - r() * 20})`; g.beginPath(); g.ellipse(0, -26, 13, 28, 0, 0, 7); g.fill(); g.restore(); } g.fillStyle = '#d9c27a'; g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill(); }
     // la couleur déborde sous l'alpha : pas de liseré clair aux petits niveaux de mip
     const img = g.getImageData(0, 0, S, S), d = img.data, mc = sp.col[0]; for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 8) { d[i] = mc[0] * 0.8; d[i + 1] = mc[1] * 0.8; d[i + 2] = mc[2] * 0.8; d[i + 3] = 1; } g.putImageData(img, 0, 0);
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+function leafTexture(sp, si) {
+    const c = document.createElement('canvas'); c.width = c.height = 1024; paintFoliage(c, sp, si, null);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    const img = new Image(); img.onload = () => { paintFoliage(c, sp, si, img); t.needsUpdate = true; }; img.src = `./assets/textures/feuille_${sp.name}.webp`;
+    return t;
 }
 
 // --- Ramification ----------------------------------------------------------------------
@@ -109,15 +118,17 @@ function wind(m, key, frag, leaf) {
     m.customProgramCacheKey = () => `tree-${key}`; return m;
 }
 function barkMaterial(kind) {
+    _bark.value ||= (() => { const t = new THREE.TextureLoader().load('./assets/textures/ecorce.webp'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; })();
     return wind(new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0 }), `bark${kind}`, (s) => {
-        s.fragmentShader = `varying vec3 vTree; float bh(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+        s.uniforms.uBark = _bark;
+        s.fragmentShader = `uniform sampler2D uBark; varying vec3 vTree; float bh(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
             float bn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(bh(i), bh(i+vec2(1,0)), f.x), mix(bh(i+vec2(0,1)), bh(i+vec2(1,1)), f.x), f.y); } float gB;
             ` + s.fragmentShader.replace('#include <color_fragment>', `
             { vec2 p = vec2(atan(vTree.z, vTree.x) * 0.9 + (vTree.x + vTree.z) * 0.35, vTree.y); float fine = bn(p * vec2(38.0, 17.0));
               ${kind === 0 ? `float a = bn(p * vec2(3.6, 1.7)) * 0.65 + bn(p * vec2(9.0, 4.4) + 7.0) * 0.35, b = bn(p * vec2(4.6, 2.3) + 19.0) * 0.6 + bn(p * vec2(11.0, 6.0)) * 0.4;   // platane : écorce qui s'écaille
                  vec3 c = mix(vec3(0.150, 0.142, 0.108), vec3(0.300, 0.290, 0.215), smoothstep(0.44, 0.50, a)); c = mix(c, vec3(0.170, 0.190, 0.120), smoothstep(0.55, 0.60, b)); c = mix(c, vec3(0.115, 0.098, 0.074), smoothstep(0.62, 0.67, bn(p * vec2(5.2, 2.6) + 41.0))); gB = a * 0.4 + fine * 0.25;`
         : `float r1 = abs(bn(p * vec2(${kind === 1 ? '17.0, 2.6' : '9.0, 5.0'})) - 0.5) * 2.0, r2 = abs(bn(p * vec2(31.0, 5.0) + 5.0) - 0.5) * 2.0, cr = smoothstep(0.0, 0.42, r1 * 0.65 + r2 * 0.35); vec3 c = mix(vec3(0.030, 0.025, 0.020), ${kind === 1 ? 'vec3(0.125, 0.105, 0.082)' : 'vec3(0.170, 0.160, 0.142)'}, cr); gB = cr;`}
-              c *= 0.82 + 0.36 * fine; c = mix(c, vec3(0.060, 0.078, 0.030), smoothstep(1.3, 0.0, vTree.y) * 0.45 * bn(p * 5.0)); diffuseColor.rgb = c; }`)
+              c *= 0.82 + 0.36 * fine; ${kind ? 'vec3 ph = texture2D(uBark, p * vec2(0.55, 0.30)).rgb; c = mix(c, ph * 0.55, 0.85); gB = dot(ph, vec3(0.6));' : ''} c = mix(c, vec3(0.060, 0.078, 0.030), smoothstep(1.3, 0.0, vTree.y) * 0.45 * bn(p * 5.0)); diffuseColor.rgb = c; }`)
             .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
               { vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition); vec3 r1 = cross(dy, normal), r2 = cross(normal, dx); float dt = dot(dx, r1); vec3 gr = sign(dt) * (dFdx(gB) * r1 + dFdy(gB) * r2) * 0.018; normal = normalize(abs(dt) * normal - gr); }`);
     }, false);
@@ -154,6 +165,7 @@ export function buildNantesTrees(root, trees, ground, uniforms) {
     const d = new THREE.Object3D(), r = rng(42);
     trees.forEach((t, i) => {
         const sp = Math.max(0, Math.min(3, Number(t[2]) || 0)), s = (Number(t[3]) || 1) * (0.88 + ((i * 37) % 10) * 0.026); d.position.set(t[0], ground(t[0], t[1]) - 0.08, t[1]); d.rotation.set(0, r() * 6.283, 0); d.scale.set(s * (0.94 + r() * 0.14), s, s * (0.94 + r() * 0.14)); d.updateMatrix();
+        addCircle(t[0], t[1], 0.22 * s, 2.6); // le tronc arrête
         const w = 0.90 + r() * 0.2; sets.get(`${sp}_${i % VARIANTS}`).list.push({ x: t[0], z: t[1], m: d.matrix.clone(), c: new THREE.Color(w * (0.95 + r() * 0.14), w, w * 0.92) });
     });
     _t.sets = [...sets.values()]; window._treeStats = { arbres: trees.length, modeles: _t.sets.length, tris: _t.sets[0].lods.map((L) => L.map((I) => I.geometry.index.count / 3)) };

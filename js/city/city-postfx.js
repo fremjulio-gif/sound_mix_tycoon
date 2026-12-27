@@ -186,7 +186,7 @@ export function resizeCityPostFx() {
 function refreshSkyEnvironment(hour, rain) {
     const { renderer, scene } = _postState;
     if (!renderer || !scene || !_postState.active || !window.skyDomeMesh || !window.exteriorSkyUniforms) return;
-    const key = `${Math.round(hour * 3)}|${Math.round(rain * 3)}`;
+    const key = `${Math.round(hour * 4)}|${Math.round(rain * 4)}`; // un quart d'heure de jeu : écarts trop petits pour se voir
     if (key === _postState.envKey) return;
     _postState.envKey = key;
     try {

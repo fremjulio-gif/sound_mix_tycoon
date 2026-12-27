@@ -1,8 +1,9 @@
+import { buildIleDeNantes, tickIleDeNantes } from './ile-de-nantes.js';
 import { THREE } from '../core/libs.js';
 import { getPaving } from './city-materials.js';
 import { setupMaterialForCsm } from './city-postfx.js';
 import { setMonumentNight, tickMonumentWater } from './monument-kit.js';
-import { buildBiscuitTower, buildBourse, buildCastle, buildCathedral, buildCrane, buildFountain, buildNefs, buildPommeraye, buildSaintNicolas, buildStation, buildTheatre } from './monuments-detail.js';
+import { buildBiscuitTower, buildBourse, buildCastle, buildCathedral, buildCrane, buildFountain, buildPommeraye, buildSaintNicolas, buildStation, buildTheatre } from './monuments-detail.js';
 import { buildTour, setTourNight } from './tour-bretagne.js';
 
 export const NANTES_ORIGIN_L93 = Object.freeze({ x: 355250.0, y: 6689100.0 });
@@ -35,7 +36,6 @@ const _monumentColliders = [];
 const _bridgeDecks = [];
 const _monumentAviationLights = [];
 const _monumentUplightSpots = [];
-let _elephantGroup = null;
 let _nearestMonumentLight = null;
 let _stoneTexCache = null;
 
@@ -104,8 +104,8 @@ function registerMonumentGroup(grp, root) {
     root.add(grp);
 }
 
-function pushCol(x, z, hx, hz) {
-    _monumentColliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz });
+function pushCol(x, z, hx, hz, top) {
+    _monumentColliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, top });
 }
 
 function evalBridgeY(br, along) {
@@ -279,7 +279,7 @@ export function buildNantesMonuments(root, getTerrainY, water = null) {
         chateau: buildCastle(root, env),
         cathedrale: buildCathedral(root, env),
         grueJaune: buildCrane(root, env),
-        nefs: buildNefs(root, env),
+        nefs: buildIleDeNantes(root, env),
         tourLU: buildBiscuitTower(root, env),
         placeRoyale: buildFountain(root, env),
         operaGraslin: buildTheatre(root, env),
@@ -289,7 +289,6 @@ export function buildNantesMonuments(root, getTerrainY, water = null) {
         gare: buildStation(root, env)
     };
 
-    _elephantGroup = placed.nefs.elephant;
     [
         [placed.tourBretagne, '#fbbf24', 24],
         [placed.chateau, '#fcd34d', 16],
@@ -318,9 +317,7 @@ export function tickNantesMonuments(tSec, playerPos = null, isNight = false, isG
     for (let i = 0; i < _monumentAviationLights.length; i++) {
         _monumentAviationLights[i].material.color.set(blinkOn ? '#ef4444' : '#3b0a0a');
     }
-    if (_elephantGroup) {
-        _elephantGroup.rotation.y = 0.55 + Math.sin(tSec * 0.25) * 0.05;
-    }
+    tickIleDeNantes(tSec, playerPos, isNight, isGolden);
     setTourNight(isNight, isGolden); setMonumentNight(isNight ? 1 : (isGolden ? 0.3 : 0)); tickMonumentWater(tSec);
     if (_nearestMonumentLight && _monumentUplightSpots.length > 0 && playerPos) {
         let best = _monumentUplightSpots[0];

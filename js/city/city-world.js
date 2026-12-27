@@ -1,9 +1,11 @@
+import { addSeat, loadTerraces, updateTerraces } from './terraces.js';
+import { loadBuildingObstacles } from './obstacles.js';
 import { THREE, GLTFLoader, MeshoptDecoder } from '../core/libs.js';
 import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
 import { batchStaticMeshes, registerAllInstanced, updateInstancedLods } from './city-batch.js';
 import { getQuality } from '../core/quality.js';
 import { makeBeamMaterial } from '../core/cine-pipeline.js';
-import { addGroundDetail, getPaving, makeLawnMaterial } from './city-materials.js';
+import { addGroundDetail, getPaving, makeLawnMaterial, applyScan } from './city-materials.js';
 import { loadWaterEdge, shoreDistance, waterUniforms } from './water-edge.js';
 import { buildNantesTrees, updateNantesTrees } from './nantes-trees.js';
 import { buildTramStations, updateTramStations } from './tram-stations.js';
@@ -76,6 +78,16 @@ let _waterMaskBytes = null;
 let _waterMaskN = 280;
 let _waterMaskStep = 10;
 let _lastTimeTickAt = 0;
+let _visMins = null, _visAt = 0;
+
+/** Heure affichée : suit l'horloge du jeu sans à-coups (elle avance par minutes, et par bonds de 5 à chaque tic de jeu). */
+function glideClock(nowMs) {
+    const st = globalThis.state; if (!st || typeof st.timeMins !== 'number') return;
+    const target = st.timeMins + (_lastTimeTickAt ? Math.min(1, (nowMs - _lastTimeTickAt) / 2400) : 0), dt = Math.min(0.1, Math.max(0, (nowMs - _visAt) / 1000)); _visAt = nowMs;
+    let gap = _visMins === null ? Infinity : ((target - _visMins) % 1440 + 2160) % 1440 - 720;
+    // Grand saut (sommeil, chargement, ambiance choisie) : on s'y rend directement
+    _visMins = Math.abs(gap) > 90 ? target : _visMins + gap * (1 - Math.exp(-dt / 2.5));
+}
 let _weatherOverride = null;
 let _rainEnabled = false;
 let _rainIntensity = 0;
@@ -735,7 +747,7 @@ function getMaterialLibrary() {
     rCtx.fillStyle = '#1f1e1b';
     rCtx.fillRect(15, 0, 6, 256);
     rCtx.fillRect(235, 0, 6, 256);
-    _waterMat = makeWaterMaterial();
+    _waterMat = makeWaterMaterial(waterUniforms);
 
     const slateC = document.createElement('canvas'); slateC.width = 512; slateC.height = 512;
     const sCtx = slateC.getContext('2d');
@@ -1115,7 +1127,8 @@ function buildMntTerrainMesh(root) {
         roughness: 0.90,
         metalness: 0.05
     });
-    addGroundDetail(_terrainMat, 0, { tile: cobble.tile, core: true, water: waterUniforms });
+    addGroundDetail(_terrainMat, 0, { tile: 1.9, core: true, scan: true, water: waterUniforms });
+    applyScan(_terrainMat, 'dalles', { normal: 0.6, tint: '#e2e8f2' });
     setupMaterialForCsm(_terrainMat);
     const terrainMesh = _terrainMesh = new THREE.Mesh(geo, _terrainMat);
     terrainMesh.position.y = -0.13; // remonté une fois les rues détaillées en place
@@ -1406,6 +1419,7 @@ function buildOsmPropsInstances(root) {
             const gy = sampleNantesMnt(bx, bz) + 0.04;
             const cx = Math.cos(rot), cz = -Math.sin(rot);
             const fx = Math.sin(rot), fz = Math.cos(rot);
+            addSeat(bx + cx * 0.45 - fx * 0.04, bz + cz * 0.45 - fz * 0.04, rot, 0.02); if (i % 3 === 0) addSeat(bx - cx * 0.45 - fx * 0.04, bz - cz * 0.45 - fz * 0.04, rot, 0.02);
             dummy.scale.set(1, 1, 1);
             [-0.14, 0.02, 0.18].forEach((latF, si) => {
                 dummy.rotation.set(0, rot, 0);
@@ -1919,7 +1933,7 @@ function clearCastleTiles(grp) {
     grp.traverse((o) => {
         const name = o.isMesh && (o.userData.mat || o.material.name), g = o.geometry; if (!name || GROUND_MATS.has(name) || name === 'mat_water' || !g.index) return;
         const P = g.attributes.position, ix = g.index.array, keep = []; let cut = 0;
-        for (let i = 0; i < ix.length; i += 3) { let x = 0, z = 0; for (let k = 0; k < 3; k++) { _cv.fromBufferAttribute(P, ix[i + k]).applyMatrix4(o.matrixWorld); x += _cv.x / 3; z += _cv.z / 3; if (k === 0 && Math.hypot(_cv.x - 615.9, _cv.z + 361.7) > 140 && Math.hypot(_cv.x + 5.5, _cv.z + 325) > 70 && Math.hypot(_cv.x + 160, _cv.z + 103) > 75) { x = 1e6; break; } } if (x < 1e5 && insideLandmark(x, z)) cut++; else keep.push(ix[i], ix[i + 1], ix[i + 2]); }
+        for (let i = 0; i < ix.length; i += 3) { let x = 0, z = 0; for (let k = 0; k < 3; k++) { _cv.fromBufferAttribute(P, ix[i + k]).applyMatrix4(o.matrixWorld); x += _cv.x / 3; z += _cv.z / 3; if (k === 0 && Math.hypot(_cv.x - 615.9, _cv.z + 361.7) > 140 && Math.hypot(_cv.x + 5.5, _cv.z + 325) > 70 && Math.hypot(_cv.x + 160, _cv.z + 103) > 75 && Math.hypot(_cv.x + 495, _cv.z - 804) > 70 && Math.hypot(_cv.x + 467, _cv.z - 863) > 45 && Math.hypot(_cv.x + 824, _cv.z - 700) > 40) { x = 1e6; break; } } if (x < 1e5 && insideLandmark(x, z)) cut++; else keep.push(ix[i], ix[i + 1], ix[i + 2]); }
         if (cut) o.geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(keep), 1));
     });
 }
@@ -2090,6 +2104,8 @@ export function buildCityWorld(scene) {
             decodeWaterMask(manifest.waterMask);
             _manifestLoaded = true;
             buildMntTerrainMesh(root);
+            loadBuildingObstacles();
+            loadTerraces(root, (x, z) => landHeight(x, z) + 0.01);
             buildNantesMonuments(_monumentGroup, (x, z) => sampleNantesMnt(x, z) + 0.12, _waterMat);
             buildNantesPlazas(root, (x, z) => landHeight(x, z) + 0.03);
             buildOsmPropsInstances(root);
@@ -2179,7 +2195,7 @@ export function getCityWeatherState() {
     if (_weatherOverride && typeof _weatherOverride.hour === 'number') {
         hr = _weatherOverride.hour;
     } else if (typeof globalThis.state === 'object' && globalThis.state && typeof globalThis.state.timeMins === 'number') {
-        hr = (((globalThis.state.timeMins % 1440) + 1440) % 1440) / 60;
+        hr = ((((_visMins ?? globalThis.state.timeMins) % 1440) + 1440) % 1440) / 60;
     }
     const targetRain = (_weatherOverride && typeof _weatherOverride.rain === 'number')
         ? _weatherOverride.rain
@@ -2210,6 +2226,7 @@ export function updateCityEnvironment(tSec, playerPos) {
         }
     }
 
+    glideClock(nowMs);
     const wState = getCityWeatherState();
     const hr = wState.hour;
     const isNight = wState.isNight;
@@ -2233,6 +2250,7 @@ export function updateCityEnvironment(tSec, playerPos) {
         if (surfacesReady() && _tileContainer) for (const g of _tileContainer.children) if (!g.userData.parkOff) { g.userData.parkOff = true; g.traverse((o) => { if (o.userData.park) o.visible = false; }); }
         updateTramStations(hr, cam.x, cam.z);
         updateNantesTrees(cam.x, cam.z, getQuality().dist);
+        updateTerraces(cam.x, cam.z);
     }
     tickNantesMonuments(tSec, playerPos, isNight, isGolden);
     tickNantesPlazas(tSec, isNight, isGolden);
@@ -2254,7 +2272,7 @@ export function updateCityEnvironment(tSec, playerPos) {
 
     if (window.exteriorSkyUniforms) {
         const u = window.exteriorSkyUniforms;
-        u.uTime.value = tSec;
+        u.uTime.value = window._teaserActive ? tSec : nowMs * 0.00035; // dérive des nuages lente et liée au temps réel, pas aux images
         u.uZenithColor.value.set(zenHex);
         u.uHorizonColor.value.set(horHex);
         u.uSunColor.value.set(isNight ? '#a5c0ff' : (isGolden ? '#ffbc7d' : '#fff7e6'));

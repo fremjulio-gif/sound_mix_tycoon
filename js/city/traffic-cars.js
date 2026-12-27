@@ -60,10 +60,10 @@ export function trafficMaterial(kind, night) {
     const m = new THREE.MeshPhysicalMaterial({ roughness: 0.35, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 });
     m.onBeforeCompile = (s) => {
         s.uniforms.uNight = night;
-        s.vertexShader = 'attribute vec3 aQ; attribute vec3 aTone; attribute float aSpin; varying vec3 vP, vN0, vTone, vQ; flat varying float vPart; varying float vBrake;\n' + s.vertexShader.replace('#include <beginnormal_vertex>', `vec3 objectNormal = normal; vec3 cp = position; vBrake = step(1000.0, abs(aSpin));
+        s.vertexShader = 'attribute vec3 aQ; attribute vec3 aTone; attribute float aSpin; varying vec3 vP, vN0, vTone, vQ; flat varying float vPart; varying float vBrake, vSig;\n' + s.vertexShader.replace('#include <beginnormal_vertex>', `vec3 objectNormal = normal; vec3 cp = position; float st = floor(abs(aSpin) / 1000.0); vBrake = mod(st, 2.0); vSig = st < 1.5 ? 0.0 : (st < 3.5 ? 1.0 : -1.0);
             if (aQ.x > 1.5 && aQ.x < 2.5) { float a = mod(aSpin, 1000.0), c = cos(a), n = sin(a); vec2 q = cp.yz - aQ.yz; cp.yz = aQ.yz + vec2(q.x * c - q.y * n, q.x * n + q.y * c); objectNormal.yz = vec2(normal.y * c - normal.z * n, normal.y * n + normal.z * c); }`)
             .replace('#include <begin_vertex>', 'vec3 transformed = cp; vP = position; vN0 = normal; vTone = aTone; vQ = aQ; vPart = aQ.x;');
-        s.fragmentShader = `varying vec3 vP, vN0, vTone, vQ; flat varying float vPart; varying float vBrake; uniform float uNight; float gRo, gMe, gCl; vec3 gEm;
+        s.fragmentShader = `varying vec3 vP, vN0, vTone, vQ; flat varying float vPart; varying float vBrake, vSig; uniform float uNight; float gRo, gMe, gCl; vec3 gEm;
             float rr(vec2 p, vec2 c, vec2 h, float r){ vec2 d = abs(p - c) - h + r; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r; }
             float ed(float d){ float w = max(fwidth(d), 0.0008); return 1.0 - smoothstep(-w, w, d); } float ln(float d, float h){ float w = max(fwidth(d), 0.0008); return (1.0 - smoothstep(h, h + w * 1.5, abs(d))) * min(1.0, h * 2.0 / w + 0.30); }
             float hs(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -87,6 +87,8 @@ export function trafficMaterial(kind, night) {
                   if (vQ.z >= 0.0) { float a = vQ.y, b = vQ.z, lim = min(min(a - 0.040, b - 0.032), z - (${F(S.dlo[0])} + a * ${F(S.dlo[1])})); float w = ed(-lim), fm = ed(-lim - 0.016), bp = 0.0; ${S.bp.map((v) => `bp = max(bp, ed(abs(z - ${F(v)} - a * 0.06) - 0.032));`).join(' ')} c = mix(c, blk, fm); c = mix(c, gl, w * (1.0 - bp)); gRo = mix(mix(gRo, 0.35, fm), 0.04, w * (1.0 - bp)); if (z > ${F(S.ws[0] - 0.24)}) c = blk; ${S.panel ? 'c *= 1.0 - 0.8 * ln(z + 1.20, 0.003) * step(z, 0.1);' : ''} }
                   else { float e = vQ.y, ws = step(${F(S.ws[1])}, z), rw = step(z, ${F(S.rs[0])}); float lim = ws > 0.5 ? min(e - 0.032, z - ${F(S.ws[1])}) : (rw > 0.5 ? min(e - 0.060, min(${F(S.rs[0] - 0.02)} - z, y - ${F(S.bR + 0.05)})) : -1.0), w = ed(-lim), ft = w * (1.0 - ed(-lim + 0.035)); c = mix(c, gl, w); c = mix(c, blk, ft); gRo = mix(gRo, 0.04, w); c = mix(c, blk, ln(e - 0.05, 0.007) * (1.0 - ws) * (1.0 - rw) * 0.8); }
               } else if (vPart < 2.5) { c = vTone; gRo = 0.5; gMe = step(0.2, vTone.r) * 0.6; gCl = 0.0; } else if (vPart > 3.5) { c = blk * 0.8; gRo = 0.8; gCl = 0.0; }
+              // clignotants ambre aux quatre coins, du côté où l'on tourne (+x = gauche)
+              if (abs(vSig) > 0.5 && vP.x * vSig > ${F(S.W * 0.62)} && abs(vP.z) > ${F(S.L - 0.30)} && vP.y > 0.55 && vP.y < 0.98) { c = vec3(0.9, 0.35, 0.0); gEm += vec3(1.0, 0.42, 0.02) * 3.2; }
               diffuseColor.rgb = c; }`)
             .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRo;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = gMe;').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.clearcoat *= gCl;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gEm;');
     };

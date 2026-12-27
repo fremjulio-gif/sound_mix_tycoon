@@ -1,3 +1,4 @@
+import { BLOCKHAUS, CAROUSEL, FABRIQUE } from './ile-de-nantes.js';
 import { THREE } from '../core/libs.js';
 import { C, Kit, M, O, collidePoly, fallMaterial, grow, rect } from './monument-kit.js';
 import { roadDrop } from './nantes-streets.js';
@@ -90,36 +91,7 @@ export function buildFountain(root, env) {
     k.statue(0, 8.3, 0, 3.3, M.MARBLE, 0, 1); const g = place(root, k, X, y0, Z, 'Fontaine');
     if (env.water) for (const [r, y] of [[7.5, 0.92], [5.02, 2.05], [3.2, 5.98]]) { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 40).rotateX(-PI / 2), env.water); m.position.y = y; m.receiveShadow = true; g.add(m); }
     const pos = [], uv = [], ix = [], sheet = (r0, y0_, r1, y1, a0, a1, n) => { for (let q = 0; q <= n; q++) for (let v = 0; v <= 6; v++) { const t = v / 6, a = a0 + (a1 - a0) * q / n, r = r0 + (r1 - r0) * Math.sqrt(t), o = pos.length / 3; pos.push(Math.cos(a) * r, y0_ + (y1 - y0_) * t, Math.sin(a) * r); uv.push(a * r0, -t * Math.abs(y1 - y0_)); if (q < n && v < 6) ix.push(o, o + 1, o + 8, o, o + 8, o + 7); } }; sheet(3.5, 5.98, 3.85, 2.1, 0, 6.28318, 60); sheet(5.5, 2.12, 5.75, 0.94, 0, 6.28318, 72); for (let q = 0; q < 8; q++) sheet(1.2, 6.8, 3.0, 6.0, q / 8 * 6.283 - 0.05, q / 8 * 6.283 + 0.05, 2);
-    const w = new THREE.BufferGeometry(); w.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); w.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); w.setIndex(ix); const f = new THREE.Mesh(w, fallMaterial()); f.name = 'Fontaine_eau'; g.add(f); env.push(X, Z, 8.4, 8.4); return { x: X, z: Z };
-}
-
-// --- Nefs des chantiers et grand éléphant ------------------------------------------------------------------------------------------
-export function buildNefs(root, env) {
-    const X = -550.7, Z = 672.4, y0 = env.ground(X, Z), k = new Kit(), A = 0.25; k.at(0, 0, 0, A); k.box(0, -1.5, 0, 45, 1.55, 66, M.FLOOR);
-    for (const ox of [-11, 11]) { for (let q = 0; q <= 7; q++) { const z = -31.5 + q * 9; for (const e of [-1, 1]) { const x = ox + e * 10.4; k.rail([[x - 0.42, z], [x + 0.42, z]], 0, 11.6, C.TRUSS, false); k.rail([[x, z - 0.42], [x, z + 0.42]], 0, 11.6, C.TRUSS, false); for (const [a, b] of [[-0.42, -0.42], [0.42, -0.42], [-0.42, 0.42], [0.42, 0.42]]) k.box(x + a, 0, z + b, 0.13, 11.6, 0.13, M.STEEL); k.box(x, 0, z, 1.3, 0.35, 1.3, M.GREY); }
-            for (const e of [-1, 1]) { k.tube([[ox - 10.4 * e, 11.5, z], [ox, 16.8, z]], 0.13, M.STEEL, 5); k.tube([[ox - 5.2 * e, 11.6, z], [ox - 5.2 * e, 14.1, z]], 0.07, M.STEEL, 4); k.tube([[ox - 5.2 * e, 11.6, z], [ox - 2.6 * e, 15.4, z]], 0.07, M.STEEL, 4); k.tube([[ox - 7.8 * e, 12.7, z], [ox - 5.2 * e, 11.6, z]], 0.07, M.STEEL, 4); k.tube([[ox, 16.7, z], [ox - 5.2 * e, 11.6, z]], 0.07, M.STEEL, 4); } k.tube([[ox - 10.4, 11.5, z], [ox + 10.4, 11.5, z]], 0.10, M.STEEL, 5); }
-        for (const e of [-1, 1]) { const x = ox + 10.4 * e; k.rail([[x, -31.5], [x, 31.5]], 10.5, 1.05, C.TRUSS, false); const S = (a, y1, b, y2, kind, st = 0) => k.quad([ox + a * e, y1, -33], [ox + a * e, y1, 33], [ox + b * e, y2, 33], [ox + b * e, y2, -33], kind, st, kind === M.OPEN ? [-33, 0, 33, 0, 33, 4.2, -33, 4.2] : null, 66, 4.2, [e * 0.3, 1, 0]); S(11.6, 11.45, 7.0, 13.55, M.SHED); S(7.0, 13.60, 3.0, 15.45, M.OPEN, O.FOYER); S(3.0, 15.5, 0, 16.95, M.SHED); } }
-    // Bâtiment des chantiers : pierre blanche et chaînages de brique, à l'arrière
-    k.box(0, -1.5, -38.5, 45, 12.5, 9, M.TUFF); k.gable(0, -38.5, 46, 10.4, 11, 16.5, 0, M.SLATE); for (let q = 0; q < 11; q++) { const x = -20 + q * 4; for (const [z, ry] of [[-34, 0], [-43, PI]]) { const s = z > -40 ? 1 : -1; k.open(x, 1.0, z, 2.1, 3.8, ry, O.ROUND); k.open(x, 6.2, z, 2.1, 3.4, ry, O.ROUND); k.box(x + 2, -1, z, 0.75, 12, 0.34 * s * s, M.BRICK); k.box(x, 5.15, z, 3.3, 0.5, 0.26, M.BRICK); } }
-    k.at(); place(root, k, X, y0, Z, 'Nefs'); const at = (x, z) => turn([[x, z]], A)[0]; for (const ox of [-11, 11]) for (let q = 0; q <= 7; q++) for (const e of [-1, 1]) { const [x, z] = at(ox + e * 10.4, -31.5 + q * 9); env.push(X + x, Z + z, 0.7, 0.7); } collidePoly(env.push, X, Z, turn(rect(0, -38.5, 45.6, 9.6), A));
-    const E = at(33, 14), ex = X + E[0], ez = Z + E[1], el = place(root, elephant(), ex, env.ground(ex, ez), ez, 'Elephant'); el.rotation.y = 0.55; el.userData.dynamic = true; collidePoly(env.push, ex, ez, turn(rect(0, 0, 7, 15), 0.55)); return { x: X, z: Z, elephant: el };
-}
-function elephant() {
-    const k = new Kit(), oval = (S, kind, seg = 26) => { const rows = S.map(([z, y, rx, ry, dy = 0], i) => { const a = S[Math.max(0, i - 1)], b = S[Math.min(S.length - 1, i + 1)], row = []; for (let q = 0; q <= seg; q++) { const t = q / seg * 6.28318, c = Math.cos(t), s = Math.sin(t), nz = -((b[2] - a[2]) * c * c + (b[3] - a[3]) * s * s) / ((b[0] - a[0]) || 1); const l = Math.hypot(c / rx, s / ry) || 1; row.push(k.vert(c * rx, y + s * ry + (s < 0 ? dy * s : 0), z, c / rx / l, s / ry / l, nz, t * (rx + ry) / 2, z, kind)); } return row; }); for (let i = 0; i + 1 < rows.length; i++) for (let q = 0; q < seg; q++) { const [a, b, c, d] = [rows[i][q], rows[i][q + 1], rows[i + 1][q + 1], rows[i + 1][q]]; k.tri(a, b, c); k.tri(a, c, d); } };
-    // corps en douelles, tête, trompe annelée, défenses
-    oval([[-6.4, 6.6, 0.25, 0.3], [-6.1, 6.6, 1.5, 1.7], [-5.2, 6.7, 2.45, 2.55], [-3.6, 6.9, 2.95, 2.95], [-1.2, 7.0, 3.15, 3.10], [1.4, 7.0, 3.05, 3.05], [3.2, 7.2, 2.60, 2.75], [4.4, 7.6, 2.0, 2.3], [5.0, 7.8, 1.6, 1.9]], M.WOOD); oval([[4.2, 8.3, 1.2, 1.5], [4.8, 8.6, 1.75, 2.05], [5.8, 8.7, 1.95, 2.2], [6.8, 8.5, 1.75, 2.0], [7.6, 8.0, 1.35, 1.65], [8.3, 7.4, 1.0, 1.15], [8.8, 7.0, 0.78, 0.85]], M.WOOD, 22);
-    const tr = [], N = 34; for (let i = 0; i <= N; i++) { const t = i / N; tr.push([Math.sin(t * 3) * 0.12, 7.0 - 5.6 * t + 0.7 * Math.max(0, t - 0.8) * 5 * (t - 0.8), 8.7 + 1.15 * Math.sin(t * 2.1) - 0.2 * t + 0.9 * Math.max(0, t - 0.75) * 2.5]); } k.tube(tr, (t, i) => (0.72 - 0.46 * t) * (i % 3 === 0 ? 0.84 : (i % 3 === 1 ? 1.0 : 1.03)), M.WOOD, 14); k.tube(tr, (t) => 0.50 - 0.33 * t, M.STEEL, 8);
-    for (const s of [-1, 1]) { const tu = []; for (let i = 0; i <= 14; i++) { const t = i / 14; tu.push([s * (0.95 + 0.75 * Math.sin(t * 2.4)), 6.7 - 1.9 * Math.sin(t * 1.9) + 1.5 * t * t, 8.0 + 4.4 * t]); } k.tube(tu, (t) => 0.27 * Math.pow(1 - t, 0.55) + 0.02, M.IVORY, 12); k.ball(s * 1.50, 9.0, 7.12, 0.14, 0.20, 0.22, M.STEEL, 10); k.ball(s * 1.56, 9.0, 7.18, 0.09, 0.10, 0.10, M.GOLD, 8); k.tube([[s * 1.45, 9.35, 6.8], [s * 1.68, 9.42, 7.15], [s * 1.48, 9.32, 7.55]], 0.10, M.WOOD, 6);
-        // oreille : éventail de cuir festonné, deux faces
-        const R = 12, C0 = [s * 1.75, 9.5, 5.5], ear = []; for (let a = 0; a <= R; a++) { const t = a / R, an = -2.05 + 3.0 * t, L = (2.9 + 0.95 * Math.sin(t * 3.1)) * (1 + 0.05 * Math.cos(a * 3.14159)), row = []; for (let q = 0; q <= 6; q++) { const d = q / 6 * L; row.push([C0[0] + s * (0.10 + 0.34 * Math.sin(q / 6 * 2.6)) + s * d * 0.62, C0[1] + Math.sin(an) * d * 0.95, C0[2] - Math.cos(an) * d * 0.70]); } ear.push(row); } for (let a = 0; a < R; a++) for (let q = 0; q < 6; q++) k.quad(ear[a][q], ear[a + 1][q], ear[a + 1][q + 1], ear[a][q + 1], M.HIDE, 0, [a * 0.42, q * 0.45, a * 0.42 + 0.42, q * 0.45, a * 0.42 + 0.42, q * 0.45 + 0.45, a * 0.42, q * 0.45 + 0.45], 0, 0, [s, 0, 0]); for (let a = 0; a <= R; a += 3) k.tube(ear[a].map((p) => [p[0] + s * 0.03, p[1], p[2]]), (t) => 0.055 - 0.03 * t, M.STEEL, 5); }
-    // pattes : plaques de bois articulées sur châssis d'acier
-    for (const [x, z, l] of [[-1.75, 3.3, 0.35], [1.75, 3.3, -0.45], [-1.85, -3.9, -0.35], [1.85, -3.9, 0.40]]) { k.tube([[x, 6.2, z], [x, 3.4, z + l * 0.6], [x, 0.8, z + l]], 0.30, M.STEEL, 8); k.tube([[x * 1.02, 6.4, z - 0.1], [x * 1.06, 5.3, z + l * 0.2], [x * 1.04, 4.0, z + l * 0.5]], (t) => 1.18 - 0.36 * t, M.WOOD, 16); k.tube([[x * 1.02, 3.75, z + l * 0.55], [x, 2.7, z + l * 0.75], [x, 1.75, z + l * 0.9]], (t) => 0.86 - 0.14 * t, M.WOOD, 16); k.tube([[x, 1.6, z + l * 0.92], [x, 1.05, z + l]], 0.80, M.WOOD, 16); k.ball(x, 0.52, z + l + 0.12, 0.98, 0.52, 1.12, M.WOOD, 18); for (let q = -1; q <= 1; q++) k.ball(x + q * 0.42, 0.36, z + l + 1.12 - Math.abs(q) * 0.16, 0.19, 0.24, 0.14, M.IVORY, 8); }
-    // nacelles latérales, terrasse et vélum
-    for (const s of [-1, 1]) { k.box(s * 3.6, 6.4, -1.1, 1.9, 0.35, 6.4, M.WOOD, 0, M.WOOD); k.tube([[s * 4.5, 6.35, 2.2], [s * 4.75, 6.3, -1.1], [s * 4.5, 6.35, -4.4]], 0.26, M.WOOD, 10); k.rail([[s * 2.9, 2.1], [s * 4.5, 2.1], [s * 4.7, -1.1], [s * 4.5, -4.3], [s * 2.9, -4.3]], 6.75, 1.05, C.IRON, false); for (const z of [2.0, -1.1, -4.2]) { k.tube([[s * 3.2, 6.7, z], [s * 3.2, 9.9, z]], 0.10, M.WOOD, 8); k.lathe(s * 4.35, z, [[0.02, 9.1], [0.13, 8.7], [0.30, 8.5], [0.22, 8.25], [0.34, 8.1], [0.16, 7.9], [0.14, 6.8]], M.RED, 10); } k.quad([s * 2.7, 9.9, 2.3], [s * 2.7, 9.9, -4.5], [s * 4.5, 9.2, -4.5], [s * 4.5, 9.2, 2.3], M.RED, 0, null, 0, 0, [0, 1, 0]); }
-    k.box(0, 9.85, -1.2, 6.2, 0.3, 8.6, M.WOOD, 0, M.WOOD); k.rail(rect(0, -1.2, 6.2, 8.6), 10.15, 1.1, C.IRON); for (const x of [-2.7, 0, 2.7]) for (const z of [2.7, -5.1]) k.tube([[x, 10.1, z], [x * 1.15, 13.0 + (x ? 0 : 0.7), z * 1.05]], 0.07, M.STEEL, 6); for (const s of [-1, 1]) for (let q = 0; q < 6; q++) { const z = 3.4 - q * 1.55, y = (e) => 13.7 - 0.9 * e * e; k.quad([0, y(0), z], [0, y(0), z - 1.55], [s * 3.8, y(1), z - 1.55], [s * 3.8, y(1), z], M.SAIL, 0, null, 0, 0, [0, 1, 0]); }
-    // passagers, puis chariot moteur à l'arrière
-    for (const [x, y, z] of [[-1.8, 10.15, 2.2], [1.5, 10.15, 2.4], [2.4, 10.15, -2.0], [-4.0, 6.75, 0.6], [4.0, 6.75, -2.6], [-0.4, 10.15, -4.6]]) k.statue(x, y, z, 1.7, M.HIDE, x);
-    k.box(0, 0.9, -7.6, 3.0, 0.5, 4.6, M.STEEL); k.box(0, 1.4, -8.3, 2.4, 1.9, 2.0, M.STEEL); for (const s of [-1, 1]) { const ar = []; for (let q = 0; q <= 10; q++) { const a = q / 10 * 2.6 - 0.2; ar.push([s * 1.2, 1.2 + Math.sin(a) * 4.9, -5.9 - Math.cos(a) * -0.2 - (1 - Math.cos(a)) * 2.0]); } k.tube(ar, 0.24, M.STEEL, 6); for (const z of [-6.2, -9.0]) k.tube([[s * 1.25, 0.72, z], [s * 1.75, 0.72, z]], 0.72, M.STEEL, 18); } return k;
+    const w = new THREE.BufferGeometry(); w.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); w.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); w.setIndex(ix); const f = new THREE.Mesh(w, fallMaterial()); f.name = 'Fontaine_eau'; g.add(f); env.push(X, Z, 8.4, 8.4, env.ground(X, Z) + 1.4); return { x: X, z: Z };
 }
 
 // --- Grue Titan ------------------------------------------------------------------------------------------------------------------------
@@ -256,13 +228,12 @@ export function buildStation(root, env) {
 }
 
 /** Emprises entièrement remplacées (tuiles, façades) en plus du château. */
-export function insideLandmark(x, z) { return (x > -23 && x < 13 && z > -369 && z < -281) || insidePommeraye(x, z) || insideCastle(x, z); }
-// emprise du passage, élargie de 1,5 m pour attraper les murs posés sur son contour
-function insidePommeraye(x, z) {
-    if (x < -209 || x > -109 || z < -134 || z > -71) return false;
+export function insideLandmark(x, z) { return (x > -23 && x < 13 && z > -369 && z < -281) || insidePoly(POMMERAYE, x, z) || insidePoly(FABRIQUE, x, z) || insidePoly(BLOCKHAUS, x, z) || Math.hypot(x - CAROUSEL.x, z - CAROUSEL.z) < CAROUSEL.r + 1.5 || insideCastle(x, z); }
+// emprise élargie de 1,5 m pour attraper les murs posés sur son contour
+function insidePoly(P, x, z) {
     let inside = false;
-    for (let i = 0, j = POMMERAYE.length - 1; i < POMMERAYE.length; j = i++) {
-        const [ax, az] = POMMERAYE[i], [bx, bz] = POMMERAYE[j], dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+        const [ax, az] = P[i], [bx, bz] = P[j], dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
         if (Math.hypot(x - ax - dx * t, z - az - dz * t) < 1.5) return true;
         if ((az > z) !== (bz > z) && x < dx * (z - az) / dz + ax) inside = !inside;
     }

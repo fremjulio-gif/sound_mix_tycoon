@@ -1,5 +1,6 @@
 import { THREE } from '../core/libs.js';
 import { getStationSpots } from './tram-stations.js';
+import { seatsNear } from './terraces.js';
 import { getQualityTier } from '../core/quality.js';
 import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
 
@@ -20,6 +21,8 @@ const pick = (a) => a[Math.floor(rnd() * a.length)];
 /** Voyageurs du tram : {matrix, clip}, placés par tram.js, dessinés avec la foule. */
 export function setRiders(list, group = 'tram') { _c.riderSets[group] = list; _c.riders = Object.values(_c.riderSets).flat(); }
 export const isCrowdReady = () => _c.ready;
+/** Passants en marche, pour que les conducteurs leur cèdent le passage. */
+export const getWalkers = () => _c.people.filter((h) => h.live && !h.still);
 
 const SKIN = (rows) => `
 attribute vec4 aSkinI; attribute vec4 aSkinW; attribute vec4 aClip; attribute vec4 aClipB; uniform sampler2D uBones;
@@ -111,7 +114,7 @@ function setClip(h, name) {
 /** Place un habitant : passant sur un trottoir, ou membre d'un petit groupe qui discute sur une place. */
 function spawn(h, x, z, near) {
     const lo = near ? 6 : RADIUS * 0.55;
-    h.model = h.model || pick(_c.models); h.k = 0.95 + rnd() * 0.09; h.fade = 0; h.clip = null; h.dodge = 0; h.wait = 0; h.goal = null; h.leader = null; h.still = false; h.spot = null; h.lift = 0;
+    h.seat = null; h.model = h.model || pick(_c.models); h.k = 0.95 + rnd() * 0.09; h.fade = 0; h.clip = null; h.dodge = 0; h.wait = 0; h.goal = null; h.leader = null; h.still = false; h.spot = null; h.lift = 0;
     for (let t = 0; t < 14; t++) {
         const a = rnd() * 6.283, r = lo + rnd() * (RADIUS - lo - 6), cell = _c.grid.get(key(x + Math.cos(a) * r, z + Math.sin(a) * r));
         if (!cell) continue;
@@ -129,16 +132,35 @@ function group(x, z, free) { // 2 ou 3 personnes face à face
     const hub = _c.hubs.filter(([a, b]) => { const d = Math.hypot(a - x, b - z); return d < RADIUS - 25; }); if (!hub.length) return;
     const [hx, hz] = pick(hub), a = rnd() * 6.283, r = 7 + rnd() * 12, cx = hx + Math.cos(a) * r, cz = hz + Math.sin(a) * r, a0 = rnd() * 6.283;
     for (let i = 0; i < n; i++) {
-        const h = free.pop(), b = a0 + i / n * 6.283; h.model = h.model || pick(_c.models);
+        const h = free.pop(), b = a0 + i / n * 6.283; h.model = h.model || pick(_c.models); h.seat = null; h.swap = 4 + rnd() * 7;
         Object.assign(h, { live: true, still: true, k: 0.95 + rnd() * 0.09, x: cx + Math.cos(b) * 0.62, z: cz + Math.sin(b) * 0.62, yaw: Math.atan2(-Math.cos(b), -Math.sin(b)), wait: 0, dodge: 0, way: null, spot: null, lift: 0, fade: 0, clip: null, swap: 3 + rnd() * 6 });
         setClip(h, i === 0 ? 'talk' : 'idle'); h.fade = 0;
+    }
+}
+
+/** Part des places assises occupées selon l'heure : déjeuner et apéritif remplissent les terrasses. */
+function sitShare(hour, rain) {
+    const k = hour >= 12 && hour < 14.5 ? 0.8 : (hour >= 17 && hour < 21.5 ? 0.75 : (hour >= 9 && hour < 12 ? 0.3 : (hour >= 14.5 && hour < 17 ? 0.4 : (hour >= 21.5 && hour < 23.5 ? 0.3 : 0.04))));
+    return k * (1 - 0.9 * rain);
+}
+/** Installe des habitants aux terrasses et sur les bancs proches. */
+function sitDown(x, z, free, want, hour, rain) {
+    for (const h of _c.people) if (h.live && h.seat && h.seat.taken !== h) h.live = false;
+    const seats = seatsNear(x, z, RADIUS * 0.7); if (!seats.length) return;
+    let busy = 0; for (const s of seats) { if (s.taken && (!s.taken.live || s.taken.seat !== s)) s.taken = null; if (s.taken) busy++; }
+    const goal = Math.min(Math.round(seats.length * sitShare(hour, rain)), Math.round(want * 0.4));
+    if (busy > goal + 3) { const s = seats.find((q) => q.taken && Math.hypot(q.x - x, q.z - z) > 30); if (s) { s.taken.live = false; s.taken = null; } return; }
+    const open = seats.filter((s) => !s.taken).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+    for (let n = busy; n < goal && free.length && open.length; n++) {
+        const s = open.splice(Math.floor(rnd() * Math.min(open.length, 24)), 1)[0], h = free.pop(); h.model = h.model || pick(_c.models); s.taken = h;
+        Object.assign(h, { live: true, still: true, seat: s, spot: null, k: 0.95 + rnd() * 0.07, x: s.x, z: s.z, yaw: s.yaw, wait: 0, dodge: 0, way: null, lift: s.lift, fade: 0, clip: null, swap: 1e9 }); setClip(h, 'sit'); h.fade = 0;
     }
 }
 
 /** Voyageurs qui attendent sur les quais proches. */
 function waitTram(x, z, free) {
     const open = getStationSpots().filter((s) => Math.hypot(s[0] - x, s[1] - z) < RADIUS - 10 && !_c.people.some((h) => h.live && h.spot === s)); if (!open.length || !free.length) return;
-    const s = pick(open), h = free.pop(); h.model = h.model || pick(_c.models);
+    const s = pick(open), h = free.pop(); h.model = h.model || pick(_c.models); h.seat = null;
     Object.assign(h, { live: true, still: true, spot: s, k: 0.95 + rnd() * 0.09, x: s[0], z: s[1], yaw: s[2], wait: 0, dodge: 0, way: null, lift: s[3], fade: 0, clip: null, swap: 1e9 }); setClip(h, 'idle'); h.fade = 0;
 }
 
@@ -170,11 +192,12 @@ function step(h, dt, player) {
         }
         const d = Math.hypot(tx - h.x, tz - h.z) || 1, step = Math.min(d, v * 1.0); vx = (tx - h.x) / d * step; vz = (tz - h.z) / d * step;
     }
-    if (fast && pd < 7) { // une voiture arrive : pas de côté
+    if (fast && pd < 7 && !h.seat) { // une voiture arrive : pas de côté
         const f = [Math.sin(player.yaw), Math.cos(player.yaw)], ahead = -(px * f[0] + pz * f[1]), lat = -px * f[1] + pz * f[0];
         if (ahead > -1.5 && Math.abs(lat) < 2.4) { const s = lat >= 0 ? 1 : -1, k = 3.4; vx += f[1] * s * k; vz += -f[0] * s * k; moving = true; if (!h.still) setClip(h, h.gait); }
     }
     h.x += vx * dt; h.z += vz * dt;
+    if (player && !h.seat) { const room = player.vehicle === 'foot' ? 0.75 : 1.7, dx = h.x - player.x, dz = h.z - player.z, d = Math.hypot(dx, dz); if (d < room && d > 1e-3) { h.x = player.x + dx / d * room; h.z = player.z + dz / d * room; } }
     if (moving && vx * vx + vz * vz > 0.01) h.yaw += wrap(Math.atan2(vx, vz) - h.yaw) * Math.min(1, dt * 6);
     const c = C[h.clip], rate = c.speed ? Math.min(2, Math.hypot(vx, vz) / (c.speed * h.k)) : 1;
     h.f = (h.f + dt * c.frames / c.dur * (c.speed ? Math.max(0.25, rate) : 1)) % c.frames;
@@ -195,7 +218,8 @@ export function tickCrowd(dt, player, view, weather) {
         if (!h.live) free.push(h);
     });
     if (free.length) {
-        const standing = _c.people.filter((h) => h.live && h.still).length;
+        if (first || (_c.sitAt = (_c.sitAt || 0) - dt) < 0) { _c.sitAt = 0.8; sitDown(cx, cz, free, want, weather.hour, weather.rain); }
+        const standing = _c.people.filter((h) => h.live && h.still && !h.seat).length;
         if (standing < want * 0.22) for (let g = 0; g < (first ? 6 : 1); g++) group(cx, cz, free);
         const waiting = _c.people.filter((h) => h.live && h.spot).length; for (let g = waiting; g < Math.min(want * 0.16, 14) && g < waiting + (first ? 14 : 1); g++) waitTram(cx, cz, free);
         for (const h of first ? free : free.slice(0, 6)) spawn(h, cx, cz, first);
