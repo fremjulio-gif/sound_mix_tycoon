@@ -1,4 +1,6 @@
+import { whiteMap } from './white-map.js';
 import { addCircle } from './obstacles.js';
+import { addKnockable } from './knock.js';
 import { THREE } from '../core/libs.js';
 import { getQuality } from '../core/quality.js';
 import { setupMaterialForCsm } from './city-postfx.js';
@@ -38,7 +40,7 @@ function signs() {
 }
 
 export function loadRoadFurniture(root, ground, furn) {
-    const base = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.35 }), plate = new THREE.MeshStandardMaterial({ map: signs(), vertexColors: true, alphaTest: 0.5, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide }), lens = new THREE.MeshBasicMaterial({ color: '#ffffff' }), glass = new THREE.MeshStandardMaterial({ color: '#9fb6bd', roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.28, depthWrite: false });
+    const base = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.35 }), plate = new THREE.MeshStandardMaterial({ map: signs(), vertexColors: true, alphaTest: 0.5, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide }), lens = new THREE.MeshBasicMaterial({ color: '#ffffff' }), glass = new THREE.MeshStandardMaterial({ map: whiteMap(), color: '#9fb6bd', roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.28, depthWrite: false });
     [base, plate].forEach(setupMaterialForCsm); const grey = '#80868a', dark = '#1a1d20', alu = '#9aa0a4';
     const add = (list, step, far, meshes, solid = 0) => { const items = []; for (let i = 0; i < list.length; i += step) { const x = list[i], z = list[i + 1]; if (solid) addCircle(x, z, solid, 2.8); items.push({ x, z, y: ground(x, z) - Math.max(0, roadDrop(x, z)), yaw: step > 2 ? list[i + 2] : 0, ext: list[i + 3] }); } _f.sets.push({ items, far, near: [], meshes: meshes.map(([geo, mat, max, o = {}]) => { const m = new THREE.InstancedMesh(geo, mat, max); m.frustumCulled = false; m.count = 0; m.receiveShadow = !o.glow; m.castShadow = Boolean(o.shadow); m.userData.lodRegistered = true; m.name = o.name || 'Voirie'; root.add(m); return { m, max, ...o }; }) }); return _f.sets[_f.sets.length - 1]; };
     // Feu tricolore français : mât gris, caisson noir liseré de blanc, répétiteur à hauteur des yeux
@@ -51,7 +53,10 @@ export function loadRoadFurniture(root, ground, furn) {
     _f.busStops = []; for (let i = 0; i < furn.bus.length; i += 5) _f.busStops.push([furn.bus[i], furn.bus[i + 1]]);
     add(furn.bus, 5, 200, [[merge([[rod(0.04, 2.75, 0, 0, 0), dark], [box(0.36, 0.62, 0.03, 0, 1.5, 0.05), '#e9e9e6']]), base, 30, { shadow: true }], [merge([[face(0.46, 0, 2.55, 0.05), '#ffffff', [0.5, 0, 0.5]], [face(0.46, 0, 2.55, -0.05), '#ffffff', [0.5, 0, 0.5]]]), plate, 30, {}],
         [merge([[box(3.9, 0.09, 1.55, 2.6, 2.46, -0.35), dark], ...[0.75, 2.6, 4.45].map((x) => [box(0.07, 2.42, 0.07, x, 1.21, -1.02), dark]), [box(2.3, 0.05, 0.36, 2.4, 0.47, -0.78), '#7c5a3c'], [box(0.06, 0.45, 0.3, 1.5, 0.22, -0.78), dark], [box(0.06, 0.45, 0.3, 3.3, 0.22, -0.78), dark]]), base, 30, { shadow: true, only: true, name: 'Abribus' }], [merge([[box(3.7, 2.0, 0.012, 2.6, 1.28, -1.02), '#ffffff'], [box(0.012, 2.0, 1.1, 0.75, 1.28, -0.46), '#ffffff']]), glass, 30, { only: true }]], 0.3);
-    add(furn.potelets, 2, 120, [[merge([[rod(0.042, 1.02, 0, 0, 0, 8), '#24282b'], [rod(0.046, 0.10, 0, 0.86, 0, 8), '#dcdcd8'], [new THREE.SphereGeometry(0.044, 8, 4).translate(0, 1.02, 0), '#24282b']]), base, 700, { name: 'Potelets' }]], 0.09);
+    const posts2 = add(furn.potelets, 2, 120, [[merge([[rod(0.042, 1.02, 0, 0, 0, 8), '#24282b'], [rod(0.046, 0.10, 0, 0.86, 0, 8), '#dcdcd8'], [new THREE.SphereGeometry(0.044, 8, 4).translate(0, 1.02, 0), '#24282b']]), base, 700, { name: 'Potelets' }]]);
+    for (const it of posts2.items) addKnockable({ x: it.x, z: it.z, r: 0.09, h: 1.05, sound: 'metal', mass: 1,
+        spawn() { const m = new THREE.Mesh(posts2.meshes[0].m.geometry, base); m.position.set(it.x, it.y, it.z); return m; },
+        hide() { it.down = true; _f.x = 1e9; }, restore() { it.down = false; _f.x = 1e9; } });
     add(furn.avaloirs, 3, 70, [[merge([[box(0.34, 0.012, 0.52, 0, 0.004, 0), '#15171a'], ...[-0.18, -0.06, 0.06, 0.18].map((z) => [box(0.30, 0.012, 0.035, 0, 0.012, z), '#3a3e42'])]), base, 60, {}]]);
     for (const s of _f.feux.items) { const k = `${Math.floor(s.x / G)}_${Math.floor(s.z / G)}`; if (!_f.grid.has(k)) _f.grid.set(k, []); _f.grid.get(k).push([s.x, s.z, s.yaw]); }
     _f.ready = true;
@@ -68,7 +73,7 @@ export function updateRoadFurniture(x, z, tSec) {
     if (moved) {
         _f.x = x; _f.z = z; const q = Math.max(0.5, Math.min(1.2, getQuality().dist));
         for (const S of _f.sets) { const R = S.far * q, near = []; for (const s of S.items) { const dx = s.x - x, dz = s.z - z, d = dx * dx + dz * dz; if (d < R * R) { s.d = d; near.push(s); } } near.sort((a, b) => a.d - b.d); S.near = near.slice(0, S.meshes[0].max);
-            for (const M of S.meshes) { let n = 0; for (const s of S.near) { if (n >= M.max || (M.only && !s.ext)) continue; _d.position.set(s.x, s.y, s.z); _d.rotation.set(0, s.yaw, 0); _d.updateMatrix(); M.m.setMatrixAt(n++, _d.matrix); } M.m.count = n; M.m.visible = n > 0; M.m.instanceMatrix.needsUpdate = true; } }
+            for (const M of S.meshes) { let n = 0; for (const s of S.near) { if (n >= M.max || (M.only && !s.ext) || s.down) continue; _d.position.set(s.x, s.y, s.z); _d.rotation.set(0, s.yaw, 0); _d.updateMatrix(); M.m.setMatrixAt(n++, _d.matrix); } M.m.count = n; M.m.visible = n > 0; M.m.instanceMatrix.needsUpdate = true; } }
     }
     if (moved || ph !== _f.phase) { _f.phase = ph; paintLights(); }
 }

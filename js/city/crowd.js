@@ -1,6 +1,7 @@
 import { THREE } from '../core/libs.js';
 import { getStationSpots } from './tram-stations.js';
 import { seatsNear } from './terraces.js';
+import { addCrowdProps, beginCrowdProps, endCrowdProps, initCrowdProps } from './crowd-props.js';
 import { getQualityTier } from '../core/quality.js';
 import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
 
@@ -11,7 +12,8 @@ import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
  * Ils marchent sur les vrais trottoirs (assets/nantes/walkways.json), traversent, discutent et s'écartent des voitures.
  */
 const PEOPLE = ['Female_Adult_01', 'Male_Adult_08', 'Female_Adult_12', 'Male_Adult_04', 'Female_Adult_09', 'Male_Adult_18', 'Female_Adult_05', 'Male_Adult_12', 'Female_Adult_15', 'Male_Adult_07',
-    'Female_Adult_06', 'Male_Adult_17', 'Female_Adult_02', 'Male_Adult_14', 'Female_Adult_07', 'Male_Adult_03', 'Female_Adult_17', 'Male_Adult_10', 'Female_Adult_04', 'Male_Adult_13'];
+    'Female_Adult_06', 'Male_Adult_17', 'Female_Adult_02', 'Male_Adult_14', 'Female_Adult_07', 'Male_Adult_03', 'Female_Adult_17', 'Male_Adult_10', 'Female_Adult_04', 'Male_Adult_13',
+    'Female_Adult_03', 'Male_Adult_01', 'Female_Adult_08', 'Male_Adult_02', 'Female_Adult_10', 'Male_Adult_05', 'Female_Adult_11', 'Male_Adult_06', 'Female_Adult_13', 'Male_Adult_09', 'Female_Adult_14', 'Male_Adult_11'];
 const COUNT = { low: 26, medium: 60, high: 95, ultra: 140 }, CAP = 40, RADIUS = 115, NEAR = { low: 9, medium: 16, high: 24, ultra: 34 };
 const _c = { ready: false, root: null, ground: null, models: [], ways: [], grid: new Map(), ends: new Map(), people: [], riders: [], riderSets: {}, glow: { value: 0.2 }, seed: 7, hubs: [] };
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
@@ -97,6 +99,7 @@ const _a = { x: 0, z: 0, dx: 0, dz: 0 };
 
 export async function loadCrowd(root, ground, hubs) {
     _c.root = root; _c.ground = ground; _c.hubs = hubs || [];
+    initCrowdProps(root);
     try {
         const ways = await fetch('./assets/nantes/walkways.json').then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
         indexWays(ways);
@@ -108,13 +111,14 @@ export async function loadCrowd(root, ground, hubs) {
 }
 
 function setClip(h, name) {
+    if (!h.model.clips[name]) name = name === 'run' ? 'walk2' : (name.startsWith('walk') ? 'walk' : 'idle');
     if (h.clip === name) return;
     h.prev = h.clip; h.prevF = h.f; h.fade = 1; h.clip = name; h.f = rnd() * h.model.clips[name].frames;
 }
 /** Place un habitant : passant sur un trottoir, ou membre d'un petit groupe qui discute sur une place. */
 function spawn(h, x, z, near) {
     const lo = near ? 6 : RADIUS * 0.55;
-    h.seat = null; h.model = h.model || pick(_c.models); h.k = 0.95 + rnd() * 0.09; h.fade = 0; h.clip = null; h.dodge = 0; h.wait = 0; h.goal = null; h.leader = null; h.still = false; h.spot = null; h.lift = 0;
+    h.seat = null; h.scare = 0; h.fx = undefined; h.cheer = 0; h.wave = 0; h.model = h.model || pick(_c.models); h.k = 0.95 + rnd() * 0.09; h.fade = 0; h.clip = null; h.dodge = 0; h.wait = 0; h.goal = null; h.leader = null; h.still = false; h.spot = null; h.lift = 0;
     for (let t = 0; t < 14; t++) {
         const a = rnd() * 6.283, r = lo + rnd() * (RADIUS - lo - 6), cell = _c.grid.get(key(x + Math.cos(a) * r, z + Math.sin(a) * r));
         if (!cell) continue;
@@ -122,7 +126,9 @@ function spawn(h, x, z, near) {
         if (d < lo || d > RADIUS - 3) continue;
         Object.assign(h, { way: w, s, dir: rnd() < 0.5 ? 1 : -1, off: (rnd() - 0.5) * 0.7, x: _a.x, z: _a.z, live: true, yaw: 0 });
         h.yaw = Math.atan2(_a.dx * h.dir, _a.dz * h.dir);
-        const c = rnd(); h.gait = c < 0.6 ? 'walk' : 'walk2'; h.pace = 0.92 + rnd() * 0.28; setClip(h, h.gait); h.fade = 0;
+        const c = rnd(); h.gait = c < 0.55 ? 'walk' : (c < 0.86 ? 'walk2' : 'walkphone'); h.pace = 0.92 + rnd() * 0.28;
+        h.bag = rnd() < 0.3 ? 1 + Math.floor(rnd() * 6) : 0; h.dog = h.gait !== 'walkphone' && rnd() < 0.12 ? 1 + Math.floor(rnd() * 15) : 0; h.phase = rnd() * 6.28; h.solo = false;
+        setClip(h, h.gait); h.fade = 0;
         return true;
     }
     h.live = false; return false;
@@ -132,8 +138,9 @@ function group(x, z, free) { // 2 ou 3 personnes face à face
     const hub = _c.hubs.filter(([a, b]) => { const d = Math.hypot(a - x, b - z); return d < RADIUS - 25; }); if (!hub.length) return;
     const [hx, hz] = pick(hub), a = rnd() * 6.283, r = 7 + rnd() * 12, cx = hx + Math.cos(a) * r, cz = hz + Math.sin(a) * r, a0 = rnd() * 6.283;
     for (let i = 0; i < n; i++) {
-        const h = free.pop(), b = a0 + i / n * 6.283; h.model = h.model || pick(_c.models); h.seat = null; h.swap = 4 + rnd() * 7;
+        const h = free.pop(), b = a0 + i / n * 6.283; h.model = h.model || pick(_c.models); h.seat = null; h.scare = 0; h.fx = undefined; h.swap = 4 + rnd() * 7;
         Object.assign(h, { live: true, still: true, k: 0.95 + rnd() * 0.09, x: cx + Math.cos(b) * 0.62, z: cz + Math.sin(b) * 0.62, yaw: Math.atan2(-Math.cos(b), -Math.sin(b)), wait: 0, dodge: 0, way: null, spot: null, lift: 0, fade: 0, clip: null, swap: 3 + rnd() * 6 });
+        h.bag = rnd() < 0.2 ? 1 + Math.floor(rnd() * 6) : 0; h.dog = 0; h.phase = rnd() * 6.28; h.solo = false;
         setClip(h, i === 0 ? 'talk' : 'idle'); h.fade = 0;
     }
 }
@@ -152,16 +159,17 @@ function sitDown(x, z, free, want, hour, rain) {
     if (busy > goal + 3) { const s = seats.find((q) => q.taken && Math.hypot(q.x - x, q.z - z) > 30); if (s) { s.taken.live = false; s.taken = null; } return; }
     const open = seats.filter((s) => !s.taken).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
     for (let n = busy; n < goal && free.length && open.length; n++) {
-        const s = open.splice(Math.floor(rnd() * Math.min(open.length, 24)), 1)[0], h = free.pop(); h.model = h.model || pick(_c.models); s.taken = h;
-        Object.assign(h, { live: true, still: true, seat: s, spot: null, k: 0.95 + rnd() * 0.07, x: s.x, z: s.z, yaw: s.yaw, wait: 0, dodge: 0, way: null, lift: s.lift, fade: 0, clip: null, swap: 1e9 }); setClip(h, 'sit'); h.fade = 0;
+        const s = open.splice(Math.floor(rnd() * Math.min(open.length, 24)), 1)[0], h = free.pop(); h.model = h.model || pick(_c.models); s.taken = h; h.scare = 0; h.fx = undefined;
+        Object.assign(h, { live: true, still: true, seat: s, spot: null, k: 0.95 + rnd() * 0.07, x: s.x, z: s.z, yaw: s.yaw, wait: 0, dodge: 0, way: null, lift: s.lift, fade: 0, clip: null, swap: 1e9, bag: 0, dog: 0, solo: false, cheer: 0, wave: 0 }); setClip(h, 'sit'); h.fade = 0;
     }
 }
 
 /** Voyageurs qui attendent sur les quais proches. */
 function waitTram(x, z, free) {
     const open = getStationSpots().filter((s) => Math.hypot(s[0] - x, s[1] - z) < RADIUS - 10 && !_c.people.some((h) => h.live && h.spot === s)); if (!open.length || !free.length) return;
-    const s = pick(open), h = free.pop(); h.model = h.model || pick(_c.models); h.seat = null;
-    Object.assign(h, { live: true, still: true, spot: s, k: 0.95 + rnd() * 0.09, x: s[0], z: s[1], yaw: s[2], wait: 0, dodge: 0, way: null, lift: s[3], fade: 0, clip: null, swap: 1e9 }); setClip(h, 'idle'); h.fade = 0;
+    const s = pick(open), h = free.pop(); h.model = h.model || pick(_c.models); h.seat = null; h.scare = 0; h.fx = undefined;
+    Object.assign(h, { live: true, still: true, spot: s, k: 0.95 + rnd() * 0.09, x: s[0], z: s[1], yaw: s[2], wait: 0, dodge: 0, way: null, lift: s[3], fade: 0, clip: null, swap: 3 + rnd() * 8, bag: rnd() < 0.3 ? 1 + Math.floor(rnd() * 6) : 0, dog: 0, phase: rnd() * 6.28, solo: true, cheer: 0, wave: 0 });
+    setClip(h, ['idle', 'look', 'phone'][Math.floor(rnd() * 3)]); h.fade = 0;
 }
 
 function nextWay(h) {
@@ -178,8 +186,23 @@ function nextWay(h) {
 function step(h, dt, player) {
     const C = h.model.clips, px = player ? player.x - h.x : 99, pz = player ? player.z - h.z : 99, pd = Math.hypot(px, pz), fast = player && player.vehicle !== 'foot' && player.speedKmh > 14;
     let vx = 0, vz = 0, moving = false;
-    if (h.still) {
-        h.swap -= dt; if (h.swap < 0) { h.swap = 4 + rnd() * 7; setClip(h, h.clip === 'talk' ? 'idle' : 'talk'); }
+    // quelqu'un à table voit foncer un véhicule : il se lève et s'écarte
+    if (h.seat && fast && pd < 3 + player.speedKmh / 9) { h.seat = null; h.lift = 0; h.still = true; h.fade = 0; h.scare = 2.2; h.fx = -px / (pd || 1); h.fz = -pz / (pd || 1); }
+    if (h.scare > 0) {
+        h.scare -= dt;
+        if (h.scare > 1.0 && h.fx !== undefined) { vx = h.fx * 3.2; vz = h.fz * 3.2; moving = true; setClip(h, 'run'); }
+        else { // il se retourne et proteste
+            setClip(h, 'talk'); h.yaw += wrap(Math.atan2(px, pz) - h.yaw) * Math.min(1, dt * 7);
+            if (h.scare <= 0) h.fx = undefined;
+        }
+    } else if (!h.seat && player && player.stunt && pd < 30 && !(h.cheer > 0)) { h.cheer = 2.2 + rnd() * 1.5; } // un saut : on applaudit
+    else if (h.cheer > 0) { h.cheer -= dt; setClip(h, 'clap'); h.yaw += wrap(Math.atan2(px, pz) - h.yaw) * Math.min(1, dt * 5); }
+    else if (h.wave > 0) { h.wave -= dt; setClip(h, 'wave'); h.yaw += wrap(Math.atan2(px, pz) - h.yaw) * Math.min(1, dt * 5); }
+    else if (!h.seat && player && player.vehicle === 'foot' && pd > 1.6 && pd < 4.5 && !(h.greeted > 0) && rnd() < dt * 0.05) { h.wave = 1.8; h.greeted = 40; }
+    else if (h.still) {
+        h.swap -= dt;
+        if (h.swap < 0) { h.swap = 4 + rnd() * 7; const pool = h.solo ? ['idle', 'look', 'phone', 'phone'] : ['talk', 'idle', 'talk', 'look']; setClip(h, pool[Math.floor(rnd() * pool.length)]); }
+        else if (h.clip === 'clap' || h.clip === 'wave' || h.clip === 'run') setClip(h, 'idle');
     } else if (pd < 1.5 && !fast) { setClip(h, 'idle'); h.wait = 0.6; h.yaw += wrap(Math.atan2(px, pz) - h.yaw) * Math.min(1, dt * 4); }
     else if (h.wait > 0) { h.wait -= dt; setClip(h, 'idle'); }
     else {
@@ -192,10 +215,16 @@ function step(h, dt, player) {
         }
         const d = Math.hypot(tx - h.x, tz - h.z) || 1, step = Math.min(d, v * 1.0); vx = (tx - h.x) / d * step; vz = (tz - h.z) / d * step;
     }
-    if (fast && pd < 7 && !h.seat) { // une voiture arrive : pas de côté
+    if (fast && !h.seat && pd < 4 + player.speedKmh / 6) { // un véhicule arrive : bond de côté, d'autant plus tôt qu'il va vite
         const f = [Math.sin(player.yaw), Math.cos(player.yaw)], ahead = -(px * f[0] + pz * f[1]), lat = -px * f[1] + pz * f[0];
-        if (ahead > -1.5 && Math.abs(lat) < 2.4) { const s = lat >= 0 ? 1 : -1, k = 3.4; vx += f[1] * s * k; vz += -f[0] * s * k; moving = true; if (!h.still) setClip(h, h.gait); }
+        if (ahead > -1.5 && Math.abs(lat) < 2.6) {
+            const s = lat >= 0 ? 1 : -1, k = Math.min(6.5, 2.8 + player.speedKmh / 22);
+            h.fx = f[1] * s; h.fz = -f[0] * s; h.scare = Math.max(h.scare || 0, 1.5);
+            vx = h.fx * k; vz = h.fz * k; moving = true; setClip(h, 'run');
+        }
     }
+    if (h.greeted > 0) h.greeted -= dt;
+    h.moving = vx * vx + vz * vz > 0.05;
     h.x += vx * dt; h.z += vz * dt;
     if (player && !h.seat) { const room = player.vehicle === 'foot' ? 0.75 : 1.7, dx = h.x - player.x, dz = h.z - player.z, d = Math.hypot(dx, dz); if (d < room && d > 1e-3) { h.x = player.x + dx / d * room; h.z = player.z + dz / d * room; } }
     if (moving && vx * vx + vz * vz > 0.01) h.yaw += wrap(Math.atan2(vx, vz) - h.yaw) * Math.min(1, dt * 6);
@@ -225,6 +254,7 @@ export function tickCrowd(dt, player, view, weather) {
         for (const h of first ? free : free.slice(0, 6)) spawn(h, cx, cz, first);
     }
     for (const m of _c.models) for (const I of m.insts) I.n = 0;
+    beginCrowdProps(); const now = performance.now() / 1000;
     const near = NEAR[q], cam = globalThis.camera, fw = cam ? cam.getWorldDirection(_s) : null, fx = fw ? fw.x : 0, fz = fw ? fw.z : 0;
     for (const h of _c.people) {
         if (!h.live) continue;
@@ -236,6 +266,7 @@ export function tickCrowd(dt, player, view, weather) {
         A[o] = c.row + f0; A[o + 1] = c.row + (f0 + 1) % c.frames; A[o + 2] = h.f - f0; A[o + 3] = 0; B[o + 3] = 0;
         if (h.fade > 0 && h.prev) { const p = C[h.prev], g = Math.floor(h.prevF) % p.frames; A[o + 3] = h.fade; B[o] = p.row + g; B[o + 1] = p.row + (g + 1) % p.frames; B[o + 2] = h.prevF - Math.floor(h.prevF); }
         _p.set(h.x, _c.ground(h.x, h.z) + (h.way ? h.way.dy : (h.lift || 0)), h.z); _q.setFromAxisAngle(_up, h.yaw); _s.setScalar(h.k); _m.compose(_p, _q, _s); I.m.setMatrixAt(i, _m);
+        if (d < 85) addCrowdProps(h, _p.x, _p.y, _p.z, now);
     }
     for (const r of _c.riders) {
         r.model = r.model || pick(_c.models); const C = r.model.clips, c = C[r.clip] || C.idle; r.f = ((r.f ?? rnd() * c.frames) + dt * c.frames / c.dur) % c.frames;
@@ -247,5 +278,6 @@ export function tickCrowd(dt, player, view, weather) {
         I.m.count = I.n; I.m.visible = I.n > 0; if (!I.n) continue;
         I.m.instanceMatrix.needsUpdate = I.a.needsUpdate = I.b.needsUpdate = true;
     }
+    endCrowdProps();
 }
-window._debugCrowd = () => ({ ready: _c.ready, live: _c.people.filter((h) => h.live).length, still: _c.people.filter((h) => h.live && h.still).length, ways: _c.ways.length, near: _c.people.filter((h) => h.live).slice(0, 5).map((h) => [Math.round(h.x), Math.round(h.z), h.clip]) });
+window._debugCrowd = () => ({ ready: _c.ready, live: _c.people.filter((h) => h.live).length, still: _c.people.filter((h) => h.live && h.still).length, chiens: _c.people.filter((h) => h.live && h.dog).length, sacs: _c.people.filter((h) => h.live && h.bag).length, gestes: _c.people.filter((h) => h.live).reduce((o, h) => { o[h.clip] = (o[h.clip] || 0) + 1; return o; }, {}), ways: _c.ways.length, near: _c.people.filter((h) => h.live).slice(0, 5).map((h) => [Math.round(h.x), Math.round(h.z), h.clip]) });

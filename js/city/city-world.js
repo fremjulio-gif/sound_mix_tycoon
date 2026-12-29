@@ -1,4 +1,7 @@
 import { addSeat, loadTerraces, updateTerraces } from './terraces.js';
+import { initKnock } from './knock.js';
+import { buildRamps } from './ramps.js';
+import { loadStreetDetails, updateStreetDetails } from './street-details.js';
 import { loadBuildingObstacles } from './obstacles.js';
 import { THREE, GLTFLoader, MeshoptDecoder } from '../core/libs.js';
 import { getDayWeights, setupMaterialForCsm } from './city-postfx.js';
@@ -2105,6 +2108,8 @@ export function buildCityWorld(scene) {
             _manifestLoaded = true;
             buildMntTerrainMesh(root);
             loadBuildingObstacles();
+            initKnock(root, getCityGroundHeight);
+            buildRamps(root, getCityGroundHeight);
             loadTerraces(root, (x, z) => landHeight(x, z) + 0.01);
             buildNantesMonuments(_monumentGroup, (x, z) => sampleNantesMnt(x, z) + 0.12, _waterMat);
             buildNantesPlazas(root, (x, z) => landHeight(x, z) + 0.03);
@@ -2118,7 +2123,7 @@ export function buildCityWorld(scene) {
             });
             loadSurfaces(root, manifest.mnt);
             loadWaterEdge(root, landHeight);
-            loadNantesStreets(root, deckHeight, _terrainMat, _terrainMesh, _terrainTint).then(hideTileRoads);
+            loadNantesStreets(root, deckHeight, _terrainMat, _terrainMesh, _terrainTint).then(hideTileRoads).then(() => loadStreetDetails(root, getCityGroundHeight, isPointInWater));
             loadNantesRoofs(root).finally(() => loadNantesFacades(root, deckHeight));
 
             _tileRecords.clear();
@@ -2251,6 +2256,7 @@ export function updateCityEnvironment(tSec, playerPos) {
         updateTramStations(hr, cam.x, cam.z);
         updateNantesTrees(cam.x, cam.z, getQuality().dist);
         updateTerraces(cam.x, cam.z);
+        updateStreetDetails(cam.x, cam.z);
     }
     tickNantesMonuments(tSec, playerPos, isNight, isGolden);
     tickNantesPlazas(tSec, isNight, isGolden);

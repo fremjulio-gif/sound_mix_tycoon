@@ -45,16 +45,50 @@ function cabinGeometry() {
     return loft(S, 1);
 }
 
-const U = { uNight: { value: 0 }, uBrake: { value: 0 } };
+const MAX_HITS = 6;
+const U = { uNight: { value: 0 }, uBrake: { value: 0 }, uHit: { value: Array.from({ length: MAX_HITS }, () => new THREE.Vector4(0, 0, 0, 0)) }, uFade: { value: 1 } };
+let _hitSlot = 0, _hitAge = 0;
+/** Bosse et éraflures à un point de la carrosserie (repère de la voiture) ; force de 0 à 1. Elles s'effacent après un moment. */
+export function addCarDamage(x, y, z, force) {
+    if (force < 0.05) return;
+    let v = U.uHit.value.find((h) => h.w > 0 && Math.hypot(h.x - x, h.y - y, h.z - z) < 0.45);
+    if (v) v.w = Math.min(1, v.w + force * 0.6); else { v = U.uHit.value[_hitSlot++ % MAX_HITS]; v.set(x, y, z, Math.min(1, force)); }
+    _hitAge = 0; U.uFade.value = 1;
+}
+export function tickCarDamage(dt) {
+    if (!U.uHit.value.some((h) => h.w > 0)) return;
+    _hitAge += dt;
+    if (_hitAge > 40) U.uFade.value = Math.max(0, 1 - (_hitAge - 40) / 12);
+    if (_hitAge > 52) clearCarDamage();
+}
+export function clearCarDamage() { for (const h of U.uHit.value) h.set(0, 0, 0, 0); U.uFade.value = 1; _hitAge = 0; }
+export const carDamageCount = () => U.uHit.value.filter((h) => h.w > 0).length;
+/** Enfoncement de la tôle, partagé entre la peinture et son ombre portée. */
+const DENT = (normal) => `for (int i = 0; i < ${MAX_HITS}; i++) { if (uHit[i].w <= 0.0) continue;
+    float k = uHit[i].w * uFade * smoothstep(0.50, 0.04, distance(position, uHit[i].xyz)); vDmg = max(vDmg, k);
+    transformed -= ${normal} * k * (0.038 + 0.008 * sin(position.x * 13.0 + position.z * 11.0) * sin(position.y * 15.0)); }`;
+/** Sans cela, la zone enfoncée tomberait dans l'ombre de la carrosserie intacte et paraîtrait brûlée. */
+function dentDepth() {
+    const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    m.onBeforeCompile = (s) => {
+        s.uniforms.uHit = U.uHit; s.uniforms.uFade = U.uFade;
+        s.vertexShader = `uniform vec4 uHit[${MAX_HITS}]; uniform float uFade;\n` + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n float vDmg = 0.0; ${DENT('normal')}`);
+    };
+    m.customProgramCacheKey = () => 'coupe-42e-ombre'; return m;
+}
 function paint() {
     const m = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.42, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.035 });
     m.onBeforeCompile = (s) => {
         Object.assign(s.uniforms, U);
-        s.vertexShader = 'attribute vec3 aQ; varying vec3 vQ; varying vec3 vP; varying vec3 vN0;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vQ = aQ; vP = position; vN0 = normal;');
-        s.fragmentShader = `varying vec3 vQ; varying vec3 vP; varying vec3 vN0; uniform float uNight, uBrake; float gRo, gMe, gCl; vec3 gEm;
+        s.vertexShader = `attribute vec3 aQ; varying vec3 vQ; varying vec3 vP; varying vec3 vN0; uniform vec4 uHit[${MAX_HITS}]; uniform float uFade; varying float vDmg;\n` + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+            vQ = aQ; vP = position; vN0 = normal; vDmg = 0.0;
+            ${DENT('normal')}`);
+        s.fragmentShader = `varying vec3 vQ; varying vec3 vP; varying vec3 vN0; uniform float uNight, uBrake; varying float vDmg; float gRo, gMe, gCl; vec3 gEm;
             float rr(vec2 p, vec2 c, vec2 h, float r){ vec2 d = abs(p - c) - h + r; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r; }
             float ed(float d){ float w = max(fwidth(d), 0.0006); return 1.0 - smoothstep(-w, w, d); }
             float ln(float d, float h){ float w = max(fwidth(d), 0.0006); return (1.0 - smoothstep(h, h + w * 1.5, abs(d))) * min(1.0, h * 2.0 / w + 0.35); }
+            float dh(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+            float dn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(dh(i), dh(i + vec2(1.0, 0.0)), f.x), mix(dh(i + vec2(0.0, 1.0)), dh(i + vec2(1.0, 1.0)), f.x), f.y); }
             ` + s.fragmentShader.replace('#include <color_fragment>', `
             { vec3 body = vec3(0.098, 0.103, 0.107), blk = vec3(0.010), c = body; gRo = 0.42; gMe = 0.0; gCl = 1.0; gEm = vec3(0.0); float ax = abs(vP.x), y = vP.y, z = vP.z;
               if (vQ.x < 0.5) {
@@ -83,6 +117,15 @@ function paint() {
                   if (vQ.z >= 0.0) { // côtés : vitre sans montant avant marqué, custode, montant central noir
                       float a = vQ.y, b = vQ.z, lim = min(min(a - 0.040, b - 0.030), min(z + 1.24 - a * 1.05, 9.0)); w = ed(-lim); frame = ed(-lim - 0.014); float bp = ed(abs(z + 0.46 - a * 0.10) - 0.026); gRo = mix(gRo, 0.30, frame); c = mix(c, blk, frame); c = mix(c, gl, w * (1.0 - bp)); gRo = mix(gRo, 0.035, w * (1.0 - bp)); if (z > 0.80) { c = blk; }
                   } else { float e = vQ.y, zz = z; float ws = step(0.10, zz), rw = step(zz, -0.80); float lim = ws > 0.5 ? min(e - 0.030, zz - 0.10 ) : (rw > 0.5 ? min(e - 0.055, -0.80 - zz) : -1.0); w = ed(-lim); if (rw > 0.5) w *= step(-1.80, zz); float frit = w * (1.0 - ed(-lim + 0.035)); c = mix(c, gl, w); c = mix(c, blk, frit); gRo = mix(gRo, 0.035, w); if (rw > 0.5) c += w * 0.012 * ln(fract(zz * 28.0) - 0.5, 0.05); c *= 1.0 - 0.6 * ln(e - 0.045, 0.004) * (1.0 - ws) * (1.0 - rw); }
+              }
+              if (vDmg > 0.02) {
+                  // quelques griffures fines et obliques, des éclats ronds, un voile de peinture ternie
+                  vec2 q = vec2(vP.z + vP.x, vP.y - (vP.z - vP.x) * 0.16);
+                  float scratch = smoothstep(0.80 - vDmg * 0.14, 0.90 - vDmg * 0.14, dn(vec2(q.x * 7.0, q.y * 95.0))) * smoothstep(0.35, 0.65, dn(q * 9.0 + 7.0));
+                  float chip = smoothstep(0.86 - vDmg * 0.08, 0.90 - vDmg * 0.08, dn(vec2(vP.z + vP.x, vP.y) * 46.0 + 3.0));
+                  c = mix(c, c * 0.82, vDmg * 0.4);
+                  c = mix(c, vec3(0.36, 0.38, 0.39), scratch * min(1.0, vDmg * 1.6)); c = mix(c, vec3(0.014), chip * min(1.0, vDmg * 1.4));
+                  gRo = mix(gRo, 0.6, min(1.0, vDmg)); gCl *= 1.0 - min(0.6, vDmg * 0.7);
               }
               diffuseColor.rgb = c; }`)
             .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRo;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = gMe;').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.clearcoat *= gCl;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gEm;');
@@ -114,11 +157,11 @@ function flameMaterial() {
 }
 
 let _shared = null;
-const shared = () => (_shared ||= (() => { const trim = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.35 }), wheel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.55 }); [trim, wheel].forEach(setupMaterialForCsm); return { paint: paint(), trim, wheel, plate: new THREE.MeshStandardMaterial({ map: plate(), roughness: 0.5 }), body: bodyGeometry(), cabin: cabinGeometry(), wheelGeo: wheelGeometry(), brake: brakeGeometry() }; })());
+const shared = () => (_shared ||= (() => { const trim = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.35 }), wheel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.55 }); [trim, wheel].forEach(setupMaterialForCsm); return { paint: paint(), depth: dentDepth(), trim, wheel, plate: new THREE.MeshStandardMaterial({ map: plate(), roughness: 0.5 }), body: bodyGeometry(), cabin: cabinGeometry(), wheelGeo: wheelGeometry(), brake: brakeGeometry() }; })());
 
 export function buildPlayerCar() {
     const S = shared(), grp = new THREE.Group(), add = (g, m, x = 0, y = 0, z = 0, parent = grp) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.receiveShadow = true; parent.add(o); return o; }, grey = '#585b5c', K = '#0b0c0d';
-    add(S.body, S.paint).castShadow = true; add(S.cabin, S.paint).castShadow = true;
+    const shells = [S.body, S.cabin].map((geo) => { const o = add(geo, S.paint); o.castShadow = true; return o; });
     const T = [[new THREE.BoxGeometry(1.16, 0.40, 3.9).translate(0, 0.40, 0), '#060607'], [new THREE.SphereGeometry(1, 14, 8).scale(0.022, 0.036, 0.085).translate(0, 1.345, -0.86), grey]];
     for (const s of [-1, 1]) {
         T.push([new THREE.SphereGeometry(1, 22, 14).scale(0.108, 0.064, 0.072).translate(s * 0.955, 0.985, 0.60), grey], [new THREE.BoxGeometry(0.16, 0.022, 0.05).translate(s * 0.85, 0.930, 0.61), K], [new THREE.CylinderGeometry(1, 1, 0.006, 24).rotateX(Math.PI / 2).scale(0.086, 0.048, 1).translate(s * 0.955, 0.985, 0.534), '#9db0bb']);
@@ -131,7 +174,11 @@ export function buildPlayerCar() {
     const fm = flameMaterial(), fg = new THREE.PlaneGeometry(0.30, 0.62).translate(0, 0.31, 0).rotateX(-Math.PI / 2), fires = []; for (const s of [-1, 1]) for (const r of [0, 1]) { const f = new THREE.Mesh(fg, fm); f.position.set(s * 0.553, 0.285, -2.29); f.rotation.z = r * Math.PI / 2; f.visible = false; grp.add(f); fires.push(f); }
     return { grp, wheels,
         setSteer(a) { for (const h of steer) h.rotation.y = a; },
-        setLights(night, brake) { U.uNight.value = night; U.uBrake.value = brake ? 1 : 0; },
+        setLights(night, brake) {
+            U.uNight.value = night; U.uBrake.value = brake ? 1 : 0;
+            // l'ombre enfoncée n'est utile que sur une voiture cabossée : un programme graphique de moins le reste du temps
+            const depth = carDamageCount() ? S.depth : undefined; for (const o of shells) o.customDepthMaterial = depth;
+        },
         /** Flammes d'échappement : par à-coups, comme des retours de flamme. */
         setBoost(on, t) { const k = on ? Math.max(0, 0.55 + 0.75 * Math.sin(t * 23) * Math.sin(t * 7.3) + 0.25 * Math.sin(t * 61)) : 0; fm.uniforms.uT.value = t; fm.uniforms.uK.value = Math.min(1, k); for (const f of fires) { f.visible = k > 0.03; f.scale.z = 0.6 + 0.6 * k; } } };
 }

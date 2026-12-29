@@ -3,7 +3,7 @@
  */
 import { THREE } from '../core/libs.js';
 import { setupMaterialForCsm } from './city-postfx.js';
-import { addCircle } from './obstacles.js';
+import { addKnockable } from './knock.js';
 
 const CELL = 40, _s = { grid: new Map() };
 const key = (x, z) => `${Math.floor(x / CELL)}_${Math.floor(z / CELL)}`;
@@ -23,6 +23,29 @@ function merge(list) {
 const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z), rod = (r, h, x, y, z) => new THREE.CylinderGeometry(r, r, h, 4, 1, true).translate(x, y + h / 2, z);
 
 const meshes = [];
+/** Chaque chaise ou table reste dans la géométrie du pâté de maisons ; renversée, on l'efface et on en tire une copie. */
+function knockable(it, ground, material) {
+    const attr = () => it.c.mesh.geometry.attributes.position;
+    let saved = null;
+    addKnockable({ x: it.x, z: it.z, r: it.r, h: it.h, sound: it.sound, mass: it.mass,
+        spawn() {
+            const G = it.c.mesh.geometry, P = [], N = [], C = [], I = [], y = ground(it.x, it.z);
+            for (const [o, n, i0, ni] of it.parts) {
+                const base = P.length / 3;
+                for (let k = o; k < o + n; k++) { P.push(G.attributes.position.getX(k) - it.x, G.attributes.position.getY(k) - y, G.attributes.position.getZ(k) - it.z); N.push(G.attributes.normal.getX(k), G.attributes.normal.getY(k), G.attributes.normal.getZ(k)); C.push(G.attributes.color.getX(k), G.attributes.color.getY(k), G.attributes.color.getZ(k)); }
+                for (let k = i0; k < i0 + ni; k++) I.push(G.index.array[k] - o + base);
+            }
+            const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setIndex(I);
+            const m = new THREE.Mesh(g, material); m.position.set(it.x, y, it.z); return m;
+        },
+        hide() {
+            const a = attr(); saved = it.parts.map(([o, n]) => a.array.slice(o * 3, (o + n) * 3));
+            for (const [o, n] of it.parts) for (let k = o; k < o + n; k++) a.setXYZ(k, it.x, -50, it.z);
+            a.needsUpdate = true;
+        },
+        restore() { const a = attr(); it.parts.forEach(([o], i) => a.array.set(saved[i], o * 3)); a.needsUpdate = true; }
+    });
+}
 /** Les terrasses ne sont dessinées qu'à portée de vue utile. */
 export function updateTerraces(x, z) { for (const m of meshes) { const s = m.geometry.boundingSphere; m.visible = Math.hypot(s.center.x - x, s.center.z - z) < s.radius + 110; } }
 
@@ -44,19 +67,22 @@ export async function loadTerraces(root, ground) {
             const o = c.p.length / 3, P = geo.attributes.position, N = geo.attributes.normal;
             for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(d.matrix); c.p.push(v.x, v.y, v.z); v.fromBufferAttribute(N, i).transformDirection(d.matrix); c.n.push(v.x, v.y, v.z); c.c.push(tone.r, tone.g, tone.b); }
             for (const i of geo.index.array) c.i.push(o + i);
+            return [o, P.count, c.i.length - geo.index.count, geo.index.count];
         };
+        const items = [];
         for (const [x, z, yaw, tables, color] of list) {
             const ax = Math.cos(yaw), az = -Math.sin(yaw), c = cell(x, z); // axe de la façade
             for (let i = 0; i < tables; i++) {
                 const u = (i - (tables - 1) / 2) * 2.0, tx = x + ax * u, tz = z + az * u;
-                put(c, tableGeo, tones.top, tx, tz, 0); addCircle(tx, tz, 0.75, 2.5);
-                for (const e of [-1, 1]) { const cx = tx + ax * e * 0.62, cz = tz + az * e * 0.62, face = Math.atan2(-ax * e, -az * e); put(c, chairGeo, tones.wicker, cx, cz, face); addSeat(cx, cz, face); }
-                if (i % 2 === 0) { put(c, poleGeo, tones.iron, tx, tz, 0); put(c, canopyGeo, colors[color], tx, tz, yaw); }
+                const table = { c, x: tx, z: tz, parts: [put(c, tableGeo, tones.top, tx, tz, 0)], r: 0.42, h: 1.1, sound: 'wood', mass: 1.3 }; items.push(table);
+                for (const e of [-1, 1]) { const cx = tx + ax * e * 0.62, cz = tz + az * e * 0.62, face = Math.atan2(-ax * e, -az * e); items.push({ c, x: cx, z: cz, parts: [put(c, chairGeo, tones.wicker, cx, cz, face)], r: 0.26, h: 1, sound: 'wood', mass: 0.8 }); addSeat(cx, cz, face); }
+                if (i % 2 === 0) table.parts.push(put(c, poleGeo, tones.iron, tx, tz, 0), put(c, canopyGeo, colors[color], tx, tz, yaw));
             }
         }
         for (const c of cells.values()) {
             const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(c.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(c.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c.c, 3)); g.setIndex(c.i); g.computeBoundingSphere();
-            const m = new THREE.Mesh(g, material); m.name = 'Terrasses'; m.castShadow = m.receiveShadow = true; m.userData.dynamic = true; m.matrixAutoUpdate = false; root.add(m); meshes.push(m);
+            const m = new THREE.Mesh(g, material); m.name = 'Terrasses'; m.castShadow = m.receiveShadow = true; m.userData.dynamic = true; m.matrixAutoUpdate = false; root.add(m); meshes.push(m); c.mesh = m;
         }
+        for (const it of items) knockable(it, ground, material);
     } catch (e) { console.warn('[Terrasses] indisponibles :', e); }
 }

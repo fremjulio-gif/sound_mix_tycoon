@@ -19,6 +19,9 @@ CLIPS = {  # nom -> (fichier sans préfixe, images cuites, boucle fondue, durée
     'walk': ('walk_neutral_01', 28, False, None), 'walk2': ({'f': 'walk_stroll_01', 'm': 'walk_cool_01'}, 28, False, None),
     'idle': ({'f': 'idle_neutral_02', 'm': 'idle_neutral_01'}, 60, True, 6.0), 'talk': ('gestic_talk_neutral_01', 90, True, 9.0), 'sit': ('sit_chair_idle_neutral_01', 50, True, 6.0)}
 if os.environ.get('HERO') == '1': CLIPS['run'] = ('run_neutral_01', 24, False, None)
+else: CLIPS.update({  # gestes des passants : courir pour s'écarter, regarder autour, saluer, applaudir, pianoter
+    'run': ('run_neutral_01', 20, False, None), 'look': ('idle_look_around_01', 60, True, 6.0), 'wave': ('wave_01', 32, True, 4.0),
+    'clap': ('claphands_01', 32, True, 4.0), 'phone': ('cell_phone_textmessage', 48, True, 6.0)})
 YUP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], float)  # Z haut -> Y haut
 
 
@@ -168,6 +171,11 @@ for g in 'fm':
     for name, (f, frames, blend, mx) in CLIPS.items():
         reset(); file = f if isinstance(f, str) else f[g]
         clips[g][name] = read_clip(os.path.join(RAW, 'anim', f'{g}_{file}.max.fbx'), frames, blend, mx)
+    if 'phone' in clips[g]:  # marcher en regardant son téléphone : jambes de la promenade, buste et bras du message
+        rot, hip, dur, rest_hip, drift = clips[g]['walk2']
+        mix = rot.copy(); pose = clips[g]['phone'][0]
+        mix[:, IDX['Bip01 Spine1']:IDX['Bip01 R Hand'] + 1] = pose[len(pose) // 2, IDX['Bip01 Spine1']:IDX['Bip01 R Hand'] + 1]
+        clips[g]['walkphone'] = (mix, hip, dur, rest_hip, drift)
 
 for NAME in NAMES:
     g = 'f' if NAME.startswith('Female') or 'Female' in NAME else 'm'

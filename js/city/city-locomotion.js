@@ -11,6 +11,12 @@ import { getRenderDpr } from '../core/quality.js';
 import { constrainToBridgeDeck, getMonumentColliders } from './nantes-monuments.js';
 import { buildingObstaclesReady, buildingsNear, circlesNear } from './obstacles.js';
 import { bindOrbit, resetFollowCamera, updateFollowCamera } from './follow-camera.js';
+import { DRIVE, driveVehicle, impact, jump, makeBody, resetBody, vertical, walk } from './drive-physics.js';
+import { addCarDamage, clearCarDamage, tickCarDamage } from './player-car.js';
+import { reactToBump } from './vehicles.js';
+import { knockAround, tickKnock } from './knock.js';
+import { crashSound, knockSound, landSound } from './crash-audio.js';
+import { pushOutOfRamps, rampHeight } from './ramps.js';
 
 export const VEHICLE_ORDER = ['foot', 'scooter', 'bike', 'car'];
 
@@ -19,11 +25,7 @@ export const VEHICLE_SPECS = {
         id: 'foot',
         icon: '🚶',
         label: 'À pied',
-        maxSpeed: 8.2,
-        accel: 30,
-        drag: 10,
-        turnSpeed: 3.6,
-        boostMult: 1.45,
+        maxSpeed: 6.6,
         camDist: 4.8,
         camHeight: 2.3,
         fov: 62,
@@ -33,11 +35,7 @@ export const VEHICLE_SPECS = {
         id: 'scooter',
         icon: '🛴',
         label: 'Trottinette',
-        maxSpeed: 16.5,
-        accel: 26,
-        drag: 6,
-        turnSpeed: 3.1,
-        boostMult: 1.28,
+        maxSpeed: DRIVE.scooter.vMax,
         camDist: 5.6,
         camHeight: 2.55,
         fov: 65,
@@ -47,11 +45,7 @@ export const VEHICLE_SPECS = {
         id: 'bike',
         icon: '🚲',
         label: 'Vélo BMX',
-        maxSpeed: 24.0,
-        accel: 24,
-        drag: 5,
-        turnSpeed: 2.8,
-        boostMult: 1.28,
+        maxSpeed: DRIVE.bike.vMax,
         camDist: 6.4,
         camHeight: 2.85,
         fov: 68,
@@ -61,11 +55,7 @@ export const VEHICLE_SPECS = {
         id: 'car',
         icon: '🏎️',
         label: 'Coupé 42e',
-        maxSpeed: 38.0,
-        accel: 28,
-        drag: 4.2,
-        turnSpeed: 2.35,
-        boostMult: 1.32,
+        maxSpeed: DRIVE.car.vMax,
         camDist: 8.6,
         camHeight: 3.55,
         fov: 72,
@@ -92,7 +82,11 @@ const _pose = {
     vehicle: 'foot'
 };
 
-const _keys = { fwd: false, back: false, left: false, right: false, boost: false };
+const _keys = { fwd: false, back: false, left: false, right: false, boost: false, hand: false };
+const _body = makeBody();
+/** Sol roulable du joueur : relief, trottoirs, ponts et tremplins. */
+const driveGround = (x, z) => getCityGroundHeight(x, z) + rampHeight(x, z);
+let _jumpAsked = false;
 let _touchJoy = { active: false, ptrId: null, x: 0, y: 0, cx: 0, cy: 0 };
 let _touchThrottle = false;
 let _lastFrameMs = 0;
@@ -105,6 +99,8 @@ export function clearCityKeys() {
     _keys.left = false;
     _keys.right = false;
     _keys.boost = false;
+    _keys.hand = false;
+    _jumpAsked = false;
     _touchThrottle = false;
     _touchJoy.active = false;
     _touchJoy.ptrId = null;
@@ -112,8 +108,7 @@ export function clearCityKeys() {
     _touchJoy.y = 0;
     const knob = document.getElementById('city-touch-knob');
     if (knob) knob.style.transform = 'translate(0, 0)';
-    const boostBtn = document.getElementById('city-btn-boost');
-    if (boostBtn) boostBtn.classList.remove('is-down');
+    for (const id of ['city-btn-boost', 'city-btn-jump']) document.getElementById(id)?.classList.remove('is-down');
 }
 
 export function isCityInputActive() {
@@ -275,6 +270,7 @@ export function setCityVehicleMode(mode, silent = false) {
         }
         return false;
     }
+    if (_pose.vehicle !== mode) { const slow = mode === 'foot' ? 3 : DRIVE[mode].vMax; const k = Math.min(1, slow / Math.max(0.1, Math.hypot(_body.vx, _body.vz))); _body.vx *= k; _body.vz *= k; _body.steer = 0; }
     _pose.vehicle = mode;
     if (typeof globalThis.state === 'object' && globalThis.state) {
         globalThis.state.vehicleMode = mode;
@@ -369,7 +365,7 @@ function unstick() {
     if (!insideBuilding(_pose.x, _pose.z)) return false;
     for (let r = 2; r <= 60; r += 2) for (let a = 0; a < 24; a++) {
         const x = _pose.x + Math.cos(a / 24 * 6.2832) * r, z = _pose.z + Math.sin(a / 24 * 6.2832) * r;
-        if (!isPointInWater(x, z) && !insideBuilding(x, z) && !insideBuilding(x + 1.2, z) && !insideBuilding(x - 1.2, z) && !insideBuilding(x, z + 1.2) && !insideBuilding(x, z - 1.2)) { _pose.x = x; _pose.z = z; _pose.speed = 0; return true; }
+        if (!isPointInWater(x, z) && !insideBuilding(x, z) && !insideBuilding(x + 1.2, z) && !insideBuilding(x - 1.2, z) && !insideBuilding(x, z + 1.2) && !insideBuilding(x, z - 1.2)) { _pose.x = x; _pose.z = z; _pose.speed = 0; _pose.y = driveGround(x, z); resetBody(_body, _pose.y); return true; }
     }
     return false;
 }
@@ -379,11 +375,14 @@ function resolveColliders(nx, nz, radius, prevX = nx, prevZ = nz) {
     let z = Math.max(CITY_BOUNDS.minZ, Math.min(CITY_BOUNDS.maxZ, nz));
     const r = radius + WALL, reach = r + 1;
     const cols = solidsNear(x - reach, z - reach, x + reach, z + reach), posts = circlesNear(x - reach, z - reach, x + reach, z + reach);
+    // en l'air, on passe au-dessus de ce qui est plus bas que soi
+    const lift = _pose.y - getCityGroundHeight(x, z);
+    const fast = _pose.vehicle !== 'foot' && Math.hypot(_body.vx, _body.vz) > 2.5;
 
     for (let pass = 0; pass < 3; pass++) {
         let moved = false;
         for (const c of cols) {
-            if (!(x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ)) continue;
+            if (!(x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ) || _pose.y > c.top - 0.15) continue;
             const inside = pointInFlatPolyXZ(x, z, c.p);
             const { qx, qz, d2 } = closestPointOnFlatPoly(x, z, c.p);
             if (!inside && d2 >= r * r) continue;
@@ -392,6 +391,7 @@ function resolveColliders(nx, nz, radius, prevX = nx, prevZ = nz) {
             if (d > 1e-4) { const k = (inside ? -r : r) / d; x = qx + (x - qx) * k; z = qz + (z - qz) * k; moved = true; }
         }
         for (const c of posts) {
+            if (c.knock ? (c.knock.down || fast) : lift > c.h - 0.1) continue;
             const dx = x - c.x, dz = z - c.z, min = c.r + radius * 0.75, d = Math.hypot(dx, dz);
             if (d < min && d > 1e-4) { x = c.x + dx / d * min; z = c.z + dz / d * min; moved = true; }
         }
@@ -402,9 +402,11 @@ function resolveColliders(nx, nz, radius, prevX = nx, prevZ = nz) {
     x = brClamped.x;
     z = brClamped.z;
 
-    const parked = pushOutOfParked(x, z, radius * 0.8);
+    const ramp = pushOutOfRamps(x, z, radius, lift);
+    if (ramp) { x = ramp.x; z = ramp.z; }
+    const parked = pushOutOfParked(x, z, radius * 0.8, lift);
     if (parked) { x = parked.x; z = parked.z; }
-    const tram = pushOutOfTrams(x, z, radius * 0.9);
+    const tram = lift < 3.4 ? pushOutOfTrams(x, z, radius * 0.9) : null;
     if (tram) { x = tram.x; z = tram.z; }
     const beast = pushOutOfElephant(x, z, radius);
     if (beast) { x = beast.x; z = beast.z; }
@@ -418,7 +420,6 @@ function resolveColliders(nx, nz, radius, prevX = nx, prevZ = nz) {
             x = prevX;
             z = prevZ;
         }
-        if (Math.abs(_pose.speed) > 4) _pose.speed *= 0.65;
     }
 
     return { x, z };
@@ -435,7 +436,8 @@ function bindCityControlsOnce() {
         else if (k === 's' || e.key === 'ArrowDown') { _keys.back = true; e.preventDefault(); }
         else if (k === 'a' || k === 'q' || e.key === 'ArrowLeft') { _keys.left = true; e.preventDefault(); }
         else if (k === 'd' || e.key === 'ArrowRight') { _keys.right = true; e.preventDefault(); }
-        else if (e.code === 'Space') { _keys.boost = true; e.preventDefault(); }
+        else if (e.code === 'Space') { e.preventDefault(); if (_pose.vehicle === 'foot') { if (!e.repeat) _jumpAsked = true; } else _keys.hand = true; }
+        else if (e.key === 'Shift') _keys.boost = true;
         else if (k === 'v') { e.preventDefault(); cycleCityVehicle(); }
     });
 
@@ -445,7 +447,8 @@ function bindCityControlsOnce() {
         else if (k === 's' || e.key === 'ArrowDown') _keys.back = false;
         else if (k === 'a' || k === 'q' || e.key === 'ArrowLeft') _keys.left = false;
         else if (k === 'd' || e.key === 'ArrowRight') _keys.right = false;
-        else if (e.code === 'Space') _keys.boost = false;
+        else if (e.code === 'Space') _keys.hand = false;
+        else if (e.key === 'Shift') _keys.boost = false;
     });
 
     window.addEventListener('blur', clearCityKeys);
@@ -509,6 +512,19 @@ function bindCityControlsOnce() {
         window.addEventListener('pointerup', stopBoost);
         window.addEventListener('pointercancel', stopBoost);
     }
+
+    const jumpBtn = document.getElementById('city-btn-jump');
+    if (jumpBtn) {
+        jumpBtn.addEventListener('pointerdown', (e) => {
+            if (!isCityInputActive()) return;
+            if (_pose.vehicle === 'foot') _jumpAsked = true; else _keys.hand = true;
+            jumpBtn.classList.add('is-down');
+            e.preventDefault();
+        });
+        const stopJump = () => { _keys.hand = false; jumpBtn.classList.remove('is-down'); };
+        window.addEventListener('pointerup', stopJump);
+        window.addEventListener('pointercancel', stopJump);
+    }
 }
 
 export function initCityLocomotion(cityRootGroup) {
@@ -530,6 +546,8 @@ export function setCityPlayerPosition(x, z, yaw = Math.PI / 2) {
     _pose.y = getCityGroundHeight(_pose.x, _pose.z);
     _pose.yaw = yaw;
     _pose.speed = 0;
+    _pose.y = driveGround(_pose.x, _pose.z);
+    resetBody(_body, _pose.y);
     if (_playerGroup) {
         _playerGroup.position.set(_pose.x, _pose.y, _pose.z);
         _playerGroup.rotation.y = _pose.yaw;
@@ -564,39 +582,51 @@ export function onEnterCity(spawnPos = null) {
 
 export function onExitCity() {
     clearCityKeys();
+    clearCarDamage();
     if (typeof globalThis.state === 'object' && globalThis.state) {
         globalThis.state.cityPos = { x: _pose.x, z: _pose.z, rot: _pose.yaw };
         globalThis.state.vehicleMode = _pose.vehicle;
     }
 }
 
-/** Sensations de conduite : roulis, tangage, dérive visuelle, fumée, embruns, étincelles. */
+/** Traduit la direction d'un choc (monde) en un point de la carrosserie. */
+function damageAt(dx, dz, force) {
+    const fx = Math.sin(_pose.yaw), fz = Math.cos(_pose.yaw), ahead = dx * fx + dz * fz, side = dx * fz - dz * fx;
+    const front = Math.abs(ahead) > 0.6;
+    const x = front ? THREE.MathUtils.clamp(side * 1.3, -0.8, 0.8) + (Math.random() - 0.5) * 0.5 : Math.sign(side || 1) * 0.92;
+    const z = front ? Math.sign(ahead || 1) * 2.2 : THREE.MathUtils.clamp(ahead * 2.6, -1.7, 1.7) + (Math.random() - 0.5) * 0.5;
+    addCarDamage(x, 0.55 + Math.random() * 0.2, z, force);
+}
+
+/** Sensations de conduite : assiette, suspensions, fumée, embruns, étincelles. */
 function tickDrivingFeel(dt, spec, steer, throttle, boosting, hit) {
     const f = _feel, foot = _pose.vehicle === 'foot', isCar = _pose.vehicle === 'car';
     const sp = Math.abs(_pose.speed), frac = Math.min(1, sp / spec.maxSpeed), ease = (r) => 1 - Math.exp(-r * dt);
-    const accel = (_pose.speed - f.prevSpeed) / Math.max(dt, 0.004);
-    f.prevSpeed = _pose.speed;
-    f.roll += ((foot ? 0 : steer * frac * (isCar ? 0.045 : -0.30)) - f.roll) * ease(7);
-    f.pitch += ((foot ? 0 : THREE.MathUtils.clamp(-accel * 0.0011, -0.035, 0.045)) - f.pitch) * ease(6);
-    f.slip += ((isCar ? steer * frac * frac * 0.24 : 0) - f.slip) * ease(4.5);
+    // les deux-roues se penchent dans les virages
+    f.roll += ((foot || isCar ? 0 : -_body.steer * frac * 0.34) - f.roll) * ease(7);
+    f.slip = foot || sp < 4 ? 0 : THREE.MathUtils.clamp(Math.atan2(_body.lat, sp), -0.6, 0.6);
     f.lean += ((foot ? 0 : -steer * frac * 0.028) - f.lean) * ease(4);
-    for (const n of [_rigs.car, _rigs.bike, _rigs.scooter, _avatarHolder]) if (n) n.rotation.set(f.pitch, f.slip, f.roll);
+    for (const n of [_rigs.car, _rigs.bike, _rigs.scooter, _avatarHolder]) if (n) {
+        const off = foot || (n === _avatarHolder && isCar);
+        n.rotation.set(off ? 0 : _body.pitch, 0, off ? 0 : _body.roll + f.roll);
+        if (n !== _avatarHolder) n.position.y = _body.spring;
+    }
 
     const jdt = tickJuice(foot ? 0 : Math.max(0, frac - 0.45) * (boosting ? 1.7 : 0.9));
     if (hit) shake(0.35 + hit * 0.6);
     const root = _playerGroup?.parent;
     if (!root || window._teaserActive) return;
     const w = getCityWeatherState(), d = getDayWeights(w.hour), lum = 0.07 + d.golden * 0.30 + d.day * 0.48;
-    const sx = Math.sin(_pose.yaw + f.slip), cz = Math.cos(_pose.yaw + f.slip), vx = Math.sin(_pose.yaw) * _pose.speed, vz = Math.cos(_pose.yaw) * _pose.speed;
+    const sx = Math.sin(_pose.yaw), cz = Math.cos(_pose.yaw), vx = _body.vx, vz = _body.vz;
     const rnd = (a) => (Math.random() - 0.5) * a;
     const at = (side, back, up, o) => emit(root, _pose.x - sx * back + cz * side, _pose.y + up, _pose.z - cz * back - sx * side, o);
     if (hit) for (let i = 0; i < 10 + hit * 26; i++) at(rnd(1.4), -2 * Math.sign(_pose.speed || 1), 0.45, { vx: rnd(9), vy: 1.5 + Math.random() * 4, vz: rnd(9), life: 0.3 + Math.random() * 0.4, size: 0.07, grow: -0.05, col: [6, 3, 0.9], a: 1, glow: true, grav: 11, drag: 0.6 });
     f.acc = Math.min(4, f.acc + jdt * 60);
     while (f.acc >= 1) {
         f.acc -= 1;
-        if (foot || sp < 3) continue;
+        if (foot || sp < 3 || _body.air) continue;
         const wet = w.rain > 0.3;
-        const slide = isCar && (Math.abs(f.slip) > 0.09 || (throttle > 0.5 && sp < 9) || (throttle < 0 && _pose.speed > 8));
+        const slide = isCar && (_body.skid > 0.15 || (throttle > 0.5 && sp < 6) || (throttle < 0 && _pose.speed > 12));
         for (const s of isCar ? [-0.84, 0.84] : [0]) {
             if (wet) at(s, isCar ? 1.7 : 0.6, 0.16, { vx: vx * 0.35 + rnd(1.6), vy: 0.8 + frac * 1.9, vz: vz * 0.35 + rnd(1.6), life: 0.5, size: 0.18, grow: 2.3, col: [lum * 0.95 + 0.05, lum + 0.05, lum * 1.05 + 0.06], a: 0.20 + frac * 0.22, grav: 2.4 });
             else if (slide) at(s, 1.6, 0.15, { vx: vx * 0.12 + rnd(1.2), vy: 0.5 + Math.random() * 0.5, vz: vz * 0.12 + rnd(1.2), life: 1.0, size: 0.35, grow: 2.4, col: [lum * (1 + d.golden * 0.35), lum * 0.98, lum * (0.96 - d.golden * 0.2)], a: 0.26 });
@@ -627,39 +657,56 @@ export function tickCityLocomotion(tSec) {
         }
     }
 
-    const boostMult = (canDrive && _keys.boost && throttle > 0) ? spec.boostMult : 1.0;
-    const targetMax = spec.maxSpeed * boostMult;
-
-    if (Math.abs(throttle) > 0.02) {
-        _pose.speed += throttle * spec.accel * dt;
-    } else {
-        const decay = Math.exp(-spec.drag * dt);
-        _pose.speed *= decay;
-        if (Math.abs(_pose.speed) < 0.08) _pose.speed = 0;
-    }
-    _pose.speed = Math.max(-spec.maxSpeed * 0.42, Math.min(targetMax, _pose.speed));
-
-    // Steering works smoothly on foot/scooter and speeds up cleanly while rolling
-    const steerScale = _pose.vehicle === 'car'
-        ? (0.35 + Math.min(0.65, Math.abs(_pose.speed) / 12)) * (_pose.speed < -0.5 ? -1 : 1)
-        : 1.0;
-    _pose.yaw += steer * spec.turnSpeed * steerScale * dt;
-
+    const kind = _pose.vehicle, foot = kind === 'foot';
+    const boost = canDrive && _keys.boost && throttle > 0;
+    const boostMult = boost ? 1.22 : 1.0;
     unstick();
+
+    if (foot) {
+        walk(_body, _pose, { throttle, steer, boost }, dt);
+        if (_jumpAsked && canDrive) jump(_body);
+    } else {
+        const fx = Math.sin(_pose.yaw), fz = Math.cos(_pose.yaw), half = DRIVE[kind].wb / 2;
+        const slope = (driveGround(_pose.x + fx * half, _pose.z + fz * half) - driveGround(_pose.x - fx * half, _pose.z - fz * half)) / (half * 2);
+        driveVehicle(_body, _pose, kind, { throttle, steer, boost, hand: canDrive && _keys.hand }, { slope, wet: Math.min(1, getCityWeatherState().rain * 1.3) }, dt);
+    }
+    _jumpAsked = false;
+
     // Avance par petits pas : à pleine vitesse on ne saute pas un mur ni un poteau
-    const steps = Math.max(1, Math.ceil(Math.abs(_pose.speed) * dt / 0.35));
-    let safe = { x: _pose.x, z: _pose.z };
-    for (let i = 0; i < steps; i++) safe = resolveColliders(safe.x + Math.sin(_pose.yaw) * _pose.speed * dt / steps, safe.z + Math.cos(_pose.yaw) * _pose.speed * dt / steps, spec.radius, safe.x, safe.z);
-    // Choc franc : la vitesse tombe d'un coup au lieu de patiner contre le mur
-    const wanted = Math.abs(_pose.speed) * dt;
-    const done = wanted > 0.02 ? Math.hypot(safe.x - _pose.x, safe.z - _pose.z) / wanted : 1;
-    const hit = done < 0.55 && Math.abs(_pose.speed) > 6 && !_feel.blocked ? Math.min(1, Math.abs(_pose.speed) / 34) : 0;
-    _feel.blocked = done < 0.55;
-    if (hit) _pose.speed *= 0.3;
-    _pose.x = safe.x;
-    _pose.z = safe.z;
-    const targetGroundY = getCityGroundHeight(_pose.x, _pose.z);
-    _pose.y += (targetGroundY - _pose.y) * (1 - Math.exp(-14 * dt));
+    const steps = Math.max(1, Math.ceil(Math.hypot(_body.vx, _body.vz) * dt / 0.35));
+    let hit = 0;
+    for (let i = 0; i < steps; i++) {
+        const wx = _pose.x + _body.vx * dt / steps, wz = _pose.z + _body.vz * dt / steps;
+        const safe = resolveColliders(wx, wz, spec.radius, _pose.x, _pose.z);
+        _pose.x = safe.x;
+        _pose.z = safe.z;
+        // l'écart entre le déplacement voulu et obtenu donne la direction de l'obstacle
+        const cx = safe.x - wx, cz = safe.z - wz, c = Math.hypot(cx, cz);
+        if (c < 0.002) continue;
+        const force = impact(_body, cx / c, cz / c, foot ? 0 : 0.22);
+        if (foot || force < 1.5) continue;
+        reactToBump(force, _pose.x, _pose.z);
+        hit = Math.max(hit, Math.min(1, force / 18));
+        crashSound(force / 18);
+        if (kind === 'car' && force > 3.5) damageAt(-cx / c, -cz / c, Math.min(1, (force - 2.5) / 14));
+    }
+
+    if (!foot) {
+        const n = knockAround(_pose.x, _pose.y, _pose.z, spec.radius * 1.15, _body);
+        if (n) { _body.vx *= Math.pow(0.95, n); _body.vz *= Math.pow(0.95, n); shake(0.12); }
+    }
+
+    const air = vertical(_body, _pose, foot ? null : kind, driveGround, dt);
+    if (air.landed > 2.2) {
+        landSound(air.landed / 9);
+        shake(Math.min(0.8, air.landed * 0.085));
+        const keep = 1 - Math.min(0.2, Math.max(0, air.landed - 4) * 0.035);
+        _body.vx *= keep; _body.vz *= keep;
+    }
+    if (air.bump && Math.abs(air.bump) > 0.07) { shake(Math.min(0.22, Math.abs(_body.fwd) * 0.007)); if (Math.abs(_body.fwd) > 5) knockSound('plastic'); }
+    _pose.speed = _body.fwd;
+    tickKnock(dt, _pose.x, _pose.z);
+    tickCarDamage(dt);
 
     if (_playerGroup) {
         _playerGroup.position.set(_pose.x, _pose.y, _pose.z);
@@ -673,8 +720,9 @@ export function tickCityLocomotion(tSec) {
     if (hero) {
         const v = Math.abs(_pose.speed), c = hero.clips;
         if (_pose.vehicle === 'foot') {
-            if (v < 0.35) hero.play('idle');
-            else if (v < 2.4 || !c.run) hero.play('walk', Math.min(2.2, v / c.walk.speed) * Math.sign(_pose.speed || 1));
+            if (_body.air) hero.play(c.run ? 'run' : 'walk', 0.35);
+            else if (v < 0.35) hero.play('idle');
+            else if (v < 3.6 || !c.run) hero.play('walk', Math.min(2.2, v / c.walk.speed) * Math.sign(_pose.speed || 1));
             else hero.play('run', Math.min(1.9, v / c.run.speed));
         } else hero.play(_pose.vehicle === 'scooter' ? 'idle' : 'sit', _pose.vehicle === 'scooter' ? 0.4 : 0.2);
         hero.look(steer * 0.28, 0);
@@ -693,7 +741,7 @@ export function tickCityLocomotion(tSec) {
         _spinWheels[i].rotation.x += wheelSpin;
     }
     if (_playerCar && _pose.vehicle === 'car') {
-        const braking = (throttle < 0 || _keys.back) && canDrive;
+        const braking = ((throttle < 0 && _body.fwd > 0.4) || _keys.hand) && canDrive;
         _playerCar.setLights(1 - getDayWeights(getCityWeatherState().hour).day, braking);
         _carSteer += (steer * 0.42 * (1 - 0.55 * Math.min(1, Math.abs(_pose.speed) / spec.maxSpeed)) - _carSteer) * (1 - Math.exp(-9 * dt));
         _playerCar.setSteer(_carSteer);
@@ -728,7 +776,8 @@ export function tickCityLocomotion(tSec) {
         z: _pose.z,
         yaw: _pose.yaw,
         speedKmh: Math.abs(_pose.speed) * 3.6,
-        vehicle: _pose.vehicle
+        vehicle: _pose.vehicle,
+        stunt: _body.air && _body.airTime > 0.4
     };
 }
 
